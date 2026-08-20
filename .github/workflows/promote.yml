@@ -59,7 +59,22 @@ jobs:
           sed -i "s|^versionCode=.*|versionCode=${{ env.new_code }}|" tmp_unpack/module.prop
 
           # Replace version in customize.sh
-          sed -i "s|Seto Thermal [^ ]*|Seto Thermal ${{ env.new_version }}|" tmp_unpack/customize.sh
+          # NOTE: 不要用 "Seto Thermal [^ ]*" —— [^ ]* 会把行尾的闭合引号一起吃掉,
+          # 生成 ui_print "- Seto Thermal Z2.4 (引号未闭合), 整个 customize.sh 语法报错,
+          # 导致刷入直接失败。Z2.1~Z2.4 的正式版产物都因此装不上。
+          sed -i "s|^ui_print \"- Seto Thermal .*|ui_print \"- Seto Thermal ${{ env.new_version }}\"|" tmp_unpack/customize.sh
+
+          # 门禁: 版本注入后校验, 坏产物不许发布。
+          # 只检 customize.sh —— 这是本步骤唯一改动的脚本, 且引号失衡任何 shell 的 -n 都能抓到。
+          # 其余脚本用了 mksh 方言(function/[[ ]]), 用 runner 上的 dash 检会误报。
+          if ! sh -n tmp_unpack/customize.sh; then
+            echo "::error::customize.sh 语法错误, 中止发布"
+            exit 1
+          fi
+          grep -q "^ui_print \"- Seto Thermal ${{ env.new_version }}\"$" tmp_unpack/customize.sh \
+            || { echo "::error::customize.sh 版本注入失败"; exit 1; }
+          grep -q "^version=${{ env.new_version }}$" tmp_unpack/module.prop \
+            || { echo "::error::module.prop 版本注入失败"; exit 1; }
 
           # Repack with release filename
           mkdir -p release_assets
