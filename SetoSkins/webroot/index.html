@@ -1095,7 +1095,7 @@ async function saveAndApply() {
       'pkill -f Seto_fuckthermal 2>/dev/null; ' +
       'pkill -f Seto_description 2>/dev/null; ' +
       'sleep 0.5; ' +
-      'nohup /system/bin/sh "' + modDir + '/system/Seto_fuckthermal.sh" >/dev/null 2>&1 &; ' +
+      'nohup /system/bin/sh "' + modDir + '/system/Seto_fuckthermal.sh" >/dev/null 2>&1 & ' +
       'nohup /system/bin/sh "' + modDir + '/system/Seto_description.sh" >/dev/null 2>&1 &'
     );
 

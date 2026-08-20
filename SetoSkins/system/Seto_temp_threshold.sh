@@ -1,5 +1,8 @@
 #!/system/bin/sh
-MODDIR=${0%/*}
+# 本脚本位于 <模块根>/system/ 下, MODDIR 需回退一级指向模块根,
+# 否则 $MODDIR/配置.prop 找不到, 所有调速功能静默失效。
+SCRIPT_DIR=${0%/*}
+MODDIR=${SCRIPT_DIR%/*}
 pid=$(ps -ef | grep $1 | grep -v grep | cut -d "Seto_charge.sh" -f 2)
 file1=$MODDIR/配置.prop
 file2=$(ls /sys/class/power_supply/battery/*charge_current /sys/class/power_supply/battery/current_max /sys/class/power_supply/battery/thermal_input_current 2>>/dev/null |tr -d '\n')
@@ -36,7 +39,7 @@ echo $b
 echo $a1
 echo $b1
 echo "$c End values"
-if test $(show_value '开启充电调速') == true; then
+if [ "$(show_value '开启充电调速')" = "true" ]; then
 	echo "开启充电调速"
 	while true; do
 		sleep 5
@@ -73,7 +76,7 @@ if test $(show_value '开启充电调速') == true; then
 		[ $logc -ge 50 ] && echo -n "" >$log && logc=0
 	done
 fi
-if test $(show_value '自定义阶梯模式') == true; then
+if [ "$(show_value '自定义阶梯模式')" = "true" ]; then
 	echo "开启自定义阶梯"
 	while true; do
 		sleep 10
@@ -103,7 +106,7 @@ if test $(show_value '自定义阶梯模式') == true; then
 	done
 fi
 
-if test $(show_value '亮息屏调速') == true; then
+if [ "$(show_value '亮息屏调速')" = "true" ]; then
 	echo "开启亮息屏调速"
 	while true; do
 		Bright=$(dumpsys window policy | grep mIsScreen | tr -d " " | sed -n '1p')
@@ -123,7 +126,7 @@ if test $(show_value '亮息屏调速') == true; then
 		fi
 	done
 fi
-if test $(show_value '分应用调速') == true; then
+if [ "$(show_value '分应用调速')" = "true" ]; then
 	a3=$(cat "$MODDIR/黑名单.prop" | sed -n '4p' | tr -cd "[0-9]")
 	b3=$(cat "$MODDIR/黑名单.prop" | sed -n '5p' | tr -cd "[0-9]")
 	c3=$(cat "$MODDIR/黑名单.prop" | sed -n '6p' | tr -cd "[0-9]")

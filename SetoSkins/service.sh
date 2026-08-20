@@ -32,7 +32,7 @@ if [ ! -f "$b"/profile_user_io/电量.log ]; then
 	touch "$b"/profile_user_io/电量.log
 fi
 chmod 777 $b/profile_user_io/电量.log
-if test $(show_value '开启充电Log') == true; then
+if [ "$(show_value '开启充电Log')" = "true" ]; then
 echo -e $(date) ""模块启动"\n"电池循环次数: $CYCLE_COUNT"\n"电池容量: $Battery_capacity"\n"当前剩余百分比： $bfb% >"$MODDIR"/log.log
 	nohup $MODDIR/system/SetoLog >/dev/null 2>&1 &
 	else
@@ -81,25 +81,25 @@ then
 	[[ -e /sys/class/power_supply/bms/charge_full ]] && Battery_capacity="$(expr $(cat /sys/class/power_supply/bms/charge_full) / 1000)mAh" || Battery_capacity="(?）"
 fi
 
-if test $(show_value '当电流低于阈值执行停充') == true; then
+if [ "$(show_value '当电流低于阈值执行停充')" = "true" ]; then
 	echo -e ""停充模式：开启 >>"$MODDIR"/log.log
 fi
-if test $(show_value '开启修改电流数') == true; then
+if [ "$(show_value '开启修改电流数')" = "true" ]; then
 	echo -e ""限制电流：开启 >>"$MODDIR"/log.log
 fi
-if test $(show_value '开启充电调速') == true; then
+if [ "$(show_value '开启充电调速')" = "true" ]; then
 	echo -e ""温度阈值：开启 >>"$MODDIR"/log.log
 fi
-if test $(show_value '自定义阶梯模式') == true; then
+if [ "$(show_value '自定义阶梯模式')" = "true" ]; then
 	echo -e ""自定义阶梯：开启"\n" >>"$MODDIR"/log.log
 fi
 
-if test $(show_value '简洁版配置') == true; then
+if [ "$(show_value '简洁版配置')" = "true" ]; then
 	mv $MODDIR/配置.prop $MODDIR/跳电请执行/
 	cp -f $MODDIR/system/cloud/配置.prop $MODDIR/配置.prop
 fi
 
-if test $(show_value '功能版配置') == true; then
+if [ "$(show_value '功能版配置')" = "true" ]; then
 	mv $MODDIR/跳电请执行/配置.prop $MODDIR/配置.prop
 fi
 
