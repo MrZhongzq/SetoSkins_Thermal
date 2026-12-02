@@ -36,4 +36,33 @@ function applyConfigValues(originalText, values) {
   return out.join("\n") + "\n";
 }
 
-if (typeof module !== "undefined") module.exports = { parseConfig, applyConfigValues };
+// 模块会静默忽略的开关组合, 规则照抄 Seto_fuckthermal.sh 与 lib/seto_launch.sh。
+// config: 配置.prop 解析结果; bypass: 旁路充电配置.prop 解析结果
+// 返回 [{ level: "error"|"warn", code, keys }]
+const THERMAL_RESTORE_KEYS = ["还原性能模式温控", "还原均衡模式温控", "游戏均衡式性能温控", "系统均衡式性能温控"];
+const CHARGE_KEYS = ["修改最大电流数", "充电调速", "自定义阶梯模式", "亮息屏调速", "当电流低于阈值执行停充", "分应用调速", "无温控应用"];
+const BYPASS_KEYS = ["全局旁路", "分应用旁路"];
+
+function validateConfig(config, bypass) {
+  const on = (obj, k) => (obj || {})[k] === "true";
+  const issues = [];
+
+  const restoreOn = THERMAL_RESTORE_KEYS.filter((k) => on(config, k));
+  if (restoreOn.length >= 1 && on(config, "温控空文件挂载")) {
+    issues.push({ level: "error", code: "thermal_with_empty_mount", keys: [...restoreOn, "温控空文件挂载"] });
+  } else if (restoreOn.length >= 2) {
+    const allowedPair = restoreOn.length === 2 && on(config, "游戏均衡式性能温控") &&
+      (on(config, "还原性能模式温控") || on(config, "还原均衡模式温控"));
+    if (!allowedPair) issues.push({ level: "error", code: "thermal_restore_multi", keys: restoreOn });
+  }
+
+  const chargeOn = [...CHARGE_KEYS.filter((k) => on(config, k)), ...BYPASS_KEYS.filter((k) => on(bypass, k))];
+  if (chargeOn.length >= 2) issues.push({ level: "error", code: "charge_conflict", keys: chargeOn });
+
+  if (on(config, "跳电修复模式") && on(config, "温控空文件挂载")) {
+    issues.push({ level: "warn", code: "jump_fix_with_empty_mount", keys: ["跳电修复模式", "温控空文件挂载"] });
+  }
+  return issues;
+}
+
+if (typeof module !== "undefined") module.exports = { parseConfig, applyConfigValues, validateConfig };

@@ -271,12 +271,43 @@ body {
   margin-left: 6px;
   vertical-align: middle;
 }
+.dialog-overlay {
+  position: fixed; inset: 0; z-index: 300;
+  background: rgba(0, 0, 0, 0.6);
+  display: flex; align-items: center; justify-content: center; padding: 16px;
+}
+.dialog-overlay.hidden { display: none; }
+.dialog {
+  background: var(--surface); color: var(--on-surface);
+  border: 1px solid var(--border); border-radius: 12px;
+  width: 100%; max-width: 420px; padding: 18px 16px 14px;
+}
+.dialog-title { font-size: 16px; font-weight: 600; margin-bottom: 10px; }
+.conflict-list { list-style: none; margin: 0 0 14px; padding: 0; }
+.conflict-list li {
+  border-left: 3px solid var(--error); padding: 6px 10px; margin-bottom: 8px;
+  font-size: 13px; line-height: 1.5; background: var(--surface2); border-radius: 4px;
+}
+.conflict-list li.warn { border-left-color: var(--warning); }
+.conflict-keys { color: var(--on-surface-dim); font-size: 12px; margin-top: 2px; }
+.dialog-actions { display: flex; gap: 10px; }
+.dialog-actions .btn { flex: 1; }
 </style>
 </head>
 <body>
 
 <div class="loading hidden" id="loading"><div class="spinner"></div></div>
 <div class="toast" id="toast"></div>
+<div class="dialog-overlay hidden" id="conflictDialog">
+  <div class="dialog">
+    <div class="dialog-title" data-i18n="conflict.title">Some options will be ignored</div>
+    <ul class="conflict-list" id="conflictList"></ul>
+    <div class="dialog-actions">
+      <button class="btn btn-secondary" id="conflictBack" data-i18n="btn.back">Back</button>
+      <button class="btn btn-primary" id="conflictSave" data-i18n="btn.save_anyway">Save anyway</button>
+    </div>
+  </div>
+</div>
 
 <div class="header">
   <h1 id="h-title">Seto Thermal</h1>
@@ -300,6 +331,7 @@ body {
 </div>
 
 <script src="js/config.js"></script>
+<script src="js/schema.js"></script>
 <script>
 // ==================== i18n ====================
 const LANGS = {
@@ -316,6 +348,33 @@ const LANGS = {
     "msg.save_fail": "Failed to save config",
     "msg.loading": "Loading...",
     "msg.no_config": "Config file not found",
+    "cfg.还原均衡模式温控": "Restore Balanced Thermal",
+    "cfg.还原均衡模式温控.desc": "Restore only the system's original balanced mode thermal config.",
+    "cfg.系统均衡式性能温控": "System Balanced → Performance Thermal",
+    "cfg.系统均衡式性能温控.desc": "System balanced mode uses the original performance thermal; performance mode has none.",
+    "cfg.游戏均衡式性能温控": "Game Balanced → Performance Thermal",
+    "cfg.游戏均衡式性能温控.desc": "Balanced mode in games uses the original performance thermal; performance mode has none.",
+    "cfg.默认温控强制高刷": "Keep High Refresh Rate",
+    "cfg.默认温控强制高刷.desc": "Use together with the restore options above.",
+    "cfg.充电调速": "Temp-based Speed Control",
+    "cfg.充电调速.desc": "Auto-limit current when temperature reaches thresholds.",
+    "cfg.息屏限制电流": "Screen Off Current (uA)",
+    "cfg.无温控应用": "Per-App No Thermal",
+    "cfg.无温控应用.desc": "Disable thermal for listed foreground apps.",
+    "cfg.黑白名单": "List Mode",
+    "cfg.黑白名单.desc": "How the app list below is applied.",
+    "cfg.无温控应用列表": "App List",
+    "cfg.无温控应用列表.tip": "One package name per line",
+    "opt.黑名单": "Blacklist",
+    "opt.白名单": "Whitelist",
+    "badge.reboot": "Reboot",
+    "conflict.title": "Check before saving",
+    "conflict.thermal_with_empty_mount": "Thermal restore options are all ignored while Empty Thermal Mount is on.",
+    "conflict.thermal_restore_multi": "Only one thermal restore option may be on. The only allowed pair is Game Balanced → Performance plus Restore Performance or Restore Balanced.",
+    "conflict.charge_conflict": "With two or more charge-control/bypass switches on, the charge control programs are not started.",
+    "conflict.jump_fix_with_empty_mount": "Turn off Empty Thermal Mount when using Voltage Jump Fix.",
+    "btn.save_anyway": "Save anyway",
+    "btn.back": "Back",
     "state.charging": "Charging",
     "state.discharging": "Discharging",
     "state.full": "Full",
@@ -410,6 +469,33 @@ const LANGS = {
     "msg.save_fail": "保存配置失败",
     "msg.loading": "加载中...",
     "msg.no_config": "未找到配置文件",
+    "cfg.还原均衡模式温控": "还原均衡模式温控",
+    "cfg.还原均衡模式温控.desc": "仅还原系统原有的均衡模式温控。",
+    "cfg.系统均衡式性能温控": "系统均衡式性能温控",
+    "cfg.系统均衡式性能温控.desc": "系统的均衡模式改用性能模式原有温控，性能模式无温控。",
+    "cfg.游戏均衡式性能温控": "游戏均衡式性能温控",
+    "cfg.游戏均衡式性能温控.desc": "游戏中的均衡模式改用性能模式原有温控，性能模式无温控。",
+    "cfg.默认温控强制高刷": "默认温控强制高刷",
+    "cfg.默认温控强制高刷.desc": "搭配上面的还原温控选项使用。",
+    "cfg.充电调速": "充电调速",
+    "cfg.充电调速.desc": "温度到达阈值时自动限制电流。",
+    "cfg.息屏限制电流": "息屏限制电流 (uA)",
+    "cfg.无温控应用": "指定应用无温控",
+    "cfg.无温控应用.desc": "按名单对前台应用关闭温控。",
+    "cfg.黑白名单": "名单模式",
+    "cfg.黑白名单.desc": "下方应用名单的生效方式。",
+    "cfg.无温控应用列表": "应用名单",
+    "cfg.无温控应用列表.tip": "每行一个包名",
+    "opt.黑名单": "黑名单",
+    "opt.白名单": "白名单",
+    "badge.reboot": "需重启",
+    "conflict.title": "保存前请确认",
+    "conflict.thermal_with_empty_mount": "温控还原类选项与「温控空文件挂载」同时开启时，这些选项全部不生效。",
+    "conflict.thermal_restore_multi": "温控还原类选项只能开一个；唯一例外是「游戏均衡式性能温控」搭配「还原性能模式温控」或「还原均衡模式温控」。",
+    "conflict.charge_conflict": "调速类与旁路开关同时开启两个及以上时，相关充电控制程序不会启动。",
+    "conflict.jump_fix_with_empty_mount": "开启跳电修复模式时应关闭温控空文件挂载。",
+    "btn.save_anyway": "仍然保存",
+    "btn.back": "返回修改",
     "state.charging": "充电中",
     "state.discharging": "未充电",
     "state.full": "已充满",
@@ -505,6 +591,26 @@ const LANGS = {
     "msg.save_fail": "儲存設定失敗",
     "msg.loading": "載入中...",
     "msg.no_config": "未找到設定檔",
+    "cfg.还原均衡模式温控": "還原均衡模式溫控",
+    "cfg.系统均衡式性能温控": "系統均衡式性能溫控",
+    "cfg.游戏均衡式性能温控": "遊戲均衡式性能溫控",
+    "cfg.默认温控强制高刷": "預設溫控強制高刷",
+    "cfg.充电调速": "充電調速",
+    "cfg.息屏限制电流": "息屏限制電流 (uA)",
+    "cfg.无温控应用": "指定應用無溫控",
+    "cfg.黑白名单": "名單模式",
+    "cfg.无温控应用列表": "應用名單",
+    "cfg.无温控应用列表.tip": "每行一個套件名稱",
+    "opt.黑名单": "黑名單",
+    "opt.白名单": "白名單",
+    "badge.reboot": "需重啟",
+    "conflict.title": "儲存前請確認",
+    "conflict.thermal_with_empty_mount": "溫控還原類選項與「溫控空檔案掛載」同時開啟時，這些選項全部不生效。",
+    "conflict.thermal_restore_multi": "溫控還原類選項只能開一個；唯一例外是「遊戲均衡式性能溫控」搭配「還原性能模式溫控」或「還原均衡模式溫控」。",
+    "conflict.charge_conflict": "調速類與旁路開關同時開啟兩個以上時，相關充電控制程式不會啟動。",
+    "conflict.jump_fix_with_empty_mount": "開啟跳電修復模式時應關閉溫控空檔案掛載。",
+    "btn.save_anyway": "仍然儲存",
+    "btn.back": "返回修改",
     "state.charging": "充電中",
     "state.discharging": "未充電",
     "state.full": "已充滿",
@@ -541,6 +647,26 @@ const LANGS = {
     "msg.save_fail": "設定の保存に失敗しました",
     "msg.loading": "読み込み中...",
     "msg.no_config": "設定ファイルが見つかりません",
+    "cfg.还原均衡模式温控": "バランスモードのサーマルを復元",
+    "cfg.系统均衡式性能温控": "システム: バランス→パフォーマンス用サーマル",
+    "cfg.游戏均衡式性能温控": "ゲーム: バランス→パフォーマンス用サーマル",
+    "cfg.默认温控强制高刷": "高リフレッシュレートを維持",
+    "cfg.充电调速": "温度による充電速度制御",
+    "cfg.息屏限制电流": "画面オフ時の電流 (uA)",
+    "cfg.无温控应用": "アプリ別サーマル無効",
+    "cfg.黑白名单": "リストモード",
+    "cfg.无温控应用列表": "アプリリスト",
+    "cfg.无温控应用列表.tip": "1行に1つのパッケージ名",
+    "opt.黑名单": "ブラックリスト",
+    "opt.白名单": "ホワイトリスト",
+    "badge.reboot": "要再起動",
+    "conflict.title": "保存前に確認してください",
+    "conflict.thermal_with_empty_mount": "空ファイルマウントがオンの間、サーマル復元系オプションはすべて無視されます。",
+    "conflict.thermal_restore_multi": "サーマル復元系オプションは1つだけ有効にできます。例外は「ゲーム: バランス→パフォーマンス」と「パフォーマンス復元」または「バランス復元」の組み合わせのみです。",
+    "conflict.charge_conflict": "充電制御/バイパスのスイッチを2つ以上オンにすると、充電制御プログラムは起動しません。",
+    "conflict.jump_fix_with_empty_mount": "電圧ジャンプ修正を使う場合は空ファイルマウントをオフにしてください。",
+    "btn.save_anyway": "このまま保存",
+    "btn.back": "戻る",
     "state.charging": "充電中",
     "state.discharging": "放電中",
     "state.full": "満充電",
@@ -783,6 +909,7 @@ const LANGS = {
 let currentLang = "en";
 let configData = {};
 let configText = "";
+let bypassData = {};
 let appListData = "";
 let modDir = "";
 
@@ -849,110 +976,7 @@ async function execCmd(cmd) {
 // Config parsing / writing: js/config.js (parseConfig, applyConfigValues)
 
 // ==================== Config Rendering ====================
-const CONFIG_LAYOUT = [
-  {
-    section: "sec.display",
-    items: [
-      { key: "模块简介显示充电信息", type: "toggle" },
-      { key: "简洁版配置", type: "toggle" },
-    ]
-  },
-  {
-    section: "sec.charging",
-    items: [
-      { key: "开启充电Log", type: "toggle" },
-      { key: "修改最大电流数", type: "toggle", children: [
-        { key: "最大电流数", type: "number" },
-      ]},
-    ]
-  },
-  {
-    section: "sec.thermal",
-    items: [
-      { key: "温控空文件挂载", type: "toggle" },
-      { key: "还原性能模式温控", type: "toggle" },
-      { key: "均衡式性能温控", type: "toggle" },
-      { key: "跳电修复模式", type: "toggle" },
-    ]
-  },
-  {
-    section: "sec.charge_speed",
-    items: [
-      { key: "开启充电调速", type: "toggle", children: [
-        { key: "一限温度阈值", type: "number" },
-        { key: "一限限制电流", type: "number" },
-        { key: "二限温度阈值", type: "number" },
-        { key: "二限限制电流", type: "number" },
-        { key: "三限温度阈值", type: "number" },
-        { key: "三限限制电流", type: "number" },
-        { key: "延迟温度阈值", type: "number" },
-      ]},
-    ]
-  },
-  {
-    section: "sec.step_charge",
-    items: [
-      { key: "自定义阶梯模式", type: "toggle", children: [
-        { key: "一限电量阈值", type: "number" },
-        { key: "一限电量限制电流", type: "number" },
-        { key: "二限电量阈值", type: "number" },
-        { key: "二限电量限制电流", type: "number" },
-        { key: "三限电量阈值", type: "number" },
-        { key: "三限电量限制电流", type: "number" },
-      ]},
-    ]
-  },
-  {
-    section: "sec.screen_charge",
-    items: [
-      { key: "亮息屏调速", type: "toggle", children: [
-        { key: "亮屏限制电流", type: "number" },
-        { key: "锁屏限制电流", type: "number" },
-      ]},
-    ]
-  },
-  {
-    section: "sec.app_charge",
-    items: [
-      { key: "分应用调速", type: "toggle" },
-    ]
-  },
-  {
-    section: "sec.charge_stop",
-    items: [
-      { key: "当电流低于阈值执行停充", type: "toggle", children: [
-        { key: "电量多少检测阈值", type: "number" },
-        { key: "电流阈值", type: "number" },
-        { key: "降低到多少电量恢复充电", type: "number" },
-      ]},
-    ]
-  },
-  {
-    section: "sec.thermal_opts",
-    items: [
-      { key: "关闭录制温控", type: "toggle" },
-      { key: "关闭相机温控", type: "toggle" },
-    ]
-  },
-  {
-    section: "sec.app_thermal",
-    items: [
-      { key: "指定应用无温控", type: "toggle", children: [
-        { key: "无温控应用", type: "textarea" },
-      ]},
-    ]
-  },
-  {
-    section: "sec.miui",
-    items: [
-      { key: "全局高刷（和dfps冲突）", type: "toggle" },
-      { key: "关闭logd", type: "toggle" },
-      { key: "关闭millet", type: "toggle" },
-      { key: "关闭锁游戏分辨率（记得游戏加速选高质量）", type: "toggle" },
-      { key: "加快部分游戏启动速度", type: "toggle" },
-    ]
-  },
-];
+// CONFIG_LAYOUT: js/schema.js (键名与上游 配置.prop 一致, 由测试保证)
 
 function renderConfig() {
   const container = document.getElementById("configContainer");
@@ -1001,6 +1025,12 @@ function createConfigItem(item, isSub) {
     const badge = document.createElement("span");
     badge.className = "warning-badge";
     badge.textContent = t("cfg." + item.key + ".warn") || "!";
+    name.appendChild(badge);
+  }
+  if (item.reboot) {
+    const badge = document.createElement("span");
+    badge.className = "warning-badge";
+    badge.textContent = t("badge.reboot");
     name.appendChild(badge);
   }
   info.appendChild(name);
@@ -1056,6 +1086,29 @@ function createConfigItem(item, isSub) {
       configData[item.key] = this.value;
     });
     div.appendChild(input);
+  } else if (item.type === "select") {
+    const select = document.createElement("select");
+    select.className = "number-input";
+    select.id = "cfg_" + item.key;
+    for (const opt of item.options) {
+      const o = document.createElement("option");
+      o.value = opt;
+      o.textContent = t("opt." + opt);
+      select.appendChild(o);
+    }
+    // 配置里的值不在选项内时保留原值, 不偷偷改掉
+    const cur = configData[item.key];
+    if (cur !== undefined && !item.options.includes(cur)) {
+      const o = document.createElement("option");
+      o.value = cur;
+      o.textContent = cur || "-";
+      select.appendChild(o);
+    }
+    select.value = cur !== undefined ? cur : item.options[0];
+    select.addEventListener("change", function() {
+      configData[item.key] = this.value;
+    });
+    div.appendChild(select);
   } else if (item.type === "textarea") {
     const listDescText = t("cfg." + item.key + ".list.desc");
     if (listDescText !== "cfg." + item.key + ".list.desc" && listDescText) {
@@ -1124,6 +1177,8 @@ async function loadConfig() {
     if (r.errno === 0 && r.stdout) {
       configText = r.stdout;
       configData = parseConfig(configText);
+      const rb = await execCmd('cat "' + modDir + '/旁路充电配置.prop" 2>/dev/null');
+      bypassData = (rb.errno === 0 && rb.stdout) ? parseConfig(rb.stdout) : {};
       const r2 = await execCmd('cat "' + modDir + '/无温控应用.prop" 2>/dev/null');
       appListData = (r2.errno === 0 && r2.stdout) ? r2.stdout : "";
       renderConfig();
@@ -1137,7 +1192,39 @@ async function loadConfig() {
   showLoading(false);
 }
 
+// 页内对话框 (不用 window.confirm: WebUI 宿主里会阻塞), resolve(true) = 仍然保存
+function confirmConflicts(issues) {
+  return new Promise((resolve) => {
+    const overlay = document.getElementById("conflictDialog");
+    const list = document.getElementById("conflictList");
+    list.innerHTML = "";
+    for (const it of issues) {
+      const li = document.createElement("li");
+      li.className = it.level;
+      const msg = document.createElement("div");
+      msg.textContent = t("conflict." + it.code);
+      const keys = document.createElement("div");
+      keys.className = "conflict-keys";
+      keys.textContent = it.keys.map((k) => t("cfg." + k)).join(" · ");
+      li.appendChild(msg);
+      li.appendChild(keys);
+      list.appendChild(li);
+    }
+    const done = (v) => {
+      overlay.classList.add("hidden");
+      document.getElementById("conflictSave").onclick = null;
+      document.getElementById("conflictBack").onclick = null;
+      resolve(v);
+    };
+    document.getElementById("conflictSave").onclick = () => done(true);
+    document.getElementById("conflictBack").onclick = () => done(false);
+    overlay.classList.remove("hidden");
+  });
+}
+
 async function saveAndApply() {
+  const issues = validateConfig(configData, bypassData);
+  if (issues.length && !(await confirmConflicts(issues))) return;
   showLoading(true);
   try {
     // 只替换值, 保留配置文件里的说明注释和顺序
