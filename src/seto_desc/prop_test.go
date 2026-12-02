@@ -76,12 +76,12 @@ func TestWriteDescriptionAtomicAndSkipUnchanged(t *testing.T) {
 func TestFeatureEnabled(t *testing.T) {
 	dir := t.TempDir()
 	cases := map[string]bool{
-		"模块简介显示充电信息=true\r\n":        true,
-		"a=1\n模块简介显示充电信息=true":       true,
-		"模块简介显示充电信息=true \n":         false,
-		"模块简介显示充电信息=false\n":         false,
-		"#模块简介显示充电信息=true\n":         false,
-		"其它=true\n":                  false,
+		"模块简介显示充电信息=true\r\n":  true,
+		"a=1\n模块简介显示充电信息=true": true,
+		"模块简介显示充电信息=true \n":   false,
+		"模块简介显示充电信息=false\n":   false,
+		"#模块简介显示充电信息=true\n":   false,
+		"其它=true\n":            false,
 	}
 	i := 0
 	for content, want := range cases {
