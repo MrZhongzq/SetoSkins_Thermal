@@ -117,3 +117,10 @@ test("conflict messages exist in all four languages", () => {
     }
   }
 });
+
+test("saveAndApply does not restart mi_thermald itself", () => {
+  const start = HTML.indexOf("async function saveAndApply");
+  assert.ok(start > 0);
+  const body = HTML.slice(start, HTML.indexOf("\n}\n", start));
+  assert.ok(!body.includes("mi_thermald"), "seto_launch.sh restart 已经会经 Seto_fuckthermal.sh 重启 mi_thermald");
+});

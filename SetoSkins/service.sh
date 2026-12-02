@@ -146,8 +146,8 @@ rm -rf $MODDIR/nohup.out
 # Backup config to persistent storage (survives module updates)
 
 
-# Note: Seto_description.sh (charging info display) is launched
-# automatically by the 'for scripts' loop above as system/Seto_description.sh
+# 模块简介的充放电信息由常驻程序 system/Seto_desc 刷新 (源码 src/seto_desc),
+# 上面的 seto_launch_bins 会把它和其它 Seto* 二进制一起拉起
 
 sleep 60
 # 检测文件是否存在并为空

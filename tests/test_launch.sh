@@ -3,7 +3,7 @@
 cd "$(dirname "$0")/.." || exit 1
 . tests/lib/assert.sh
 LIB=$PWD/SetoSkins/lib/seto_launch.sh
-BINS="SetoCharge SetoLog SetoSpecificApp SetoSpecificCurrent SetoStop Seto_temp_threshold"
+BINS="SetoCharge SetoLog SetoSpecificApp SetoSpecificCurrent SetoStop Seto_temp_threshold Seto_desc"
 CONFLICT_BINS="SetoCharge Seto_temp_threshold SetoSpecificApp SetoSpecificCurrent SetoStop"
 
 # 搭一个假模块根: system/ 下桩二进制 + 桩脚本, 每个被执行时把名字追加到 $ROOT/launched
@@ -32,7 +32,7 @@ test_launch_no_conflict() {
 	echo '充电调速=true' >"$ROOT/配置.prop"
 	seto_launch_all "$ROOT"
 	wait; local got; got=$(launched)
-	for b in $CONFLICT_BINS a.sh; do assert_contains "$got" "$b " "$b launched"; done
+	for b in $CONFLICT_BINS Seto_desc a.sh; do assert_contains "$got" "$b " "$b launched"; done
 	assert_not_contains "$got" "SetoLog" "SetoLog is launched by service.sh only when 开启充电Log"
 }
 
@@ -44,6 +44,7 @@ test_launch_conflict_skips() {
 	wait; local got; got=$(launched)
 	for b in $CONFLICT_BINS; do assert_not_contains "$got" "$b " "$b skipped"; done
 	assert_contains "$got" "a.sh " "scripts still launched"
+	assert_contains "$got" "Seto_desc " "Seto_desc is not a charge-control binary, never skipped"
 }
 
 test_conflict_count_missing_bypass_file() {
@@ -63,7 +64,10 @@ test_stop_all_kills_seto_processes() {
 	make_root; setup_env
 	seto_stop_all "$ROOT"
 	local k; k=$(cat "$ROOT/killed")
-	for p in Seto_fuckthermal Seto_description $CONFLICT_BINS; do assert_contains "$k" "$p" "kill $p"; done
+	for p in Seto_fuckthermal Seto_desc $CONFLICT_BINS; do
+		# 整行匹配: Seto_desc 是 Seto_description 的子串, 子串断言会误判
+		grep -qx "pkill -f $p" "$ROOT/killed" || _fail "kill $p: no exact 'pkill -f $p'"
+	done
 	assert_not_contains "$k" "SetoLog" "SetoLog keeps running across reloads"
 }
 

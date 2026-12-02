@@ -94,8 +94,20 @@ check_jump() {
 	[ -z "$miss" ] && pass "jump ($n profiles)" || fail jump "not jump-fix config:$(echo $miss | wc -w)/$n e.g.$(echo $miss | cut -d' ' -f1-3)"
 }
 
-items=$1; [ "$items" = all ] && items="logd game millet map camera empty jump"
-[ -n "$items" ] || { echo "usage: $0 <logd|game|millet|map|camera|empty|jump|all>"; exit 2; }
+# 开机/热重载时只重启一次 mi_thermald, 起来后写一次 sconfig=1, 之后不再碰
+check_thermald() {
+	run_ft
+	sc=$(cat /sys/class/thermal/thermal_message/sconfig 2>/dev/null)
+	p1=$(pidof mi_thermald | tr ' ' '\n' | sort | tr '\n' ' ')
+	sleep 30
+	p2=$(pidof mi_thermald | tr ' ' '\n' | sort | tr '\n' ' ')
+	[ "$sc" = 1 ] || fail thermald "sconfig=$sc after run (want 1)"
+	[ "$p1" = "$p2" ] || fail thermald "mi_thermald restarted within 30s: [$p1] -> [$p2]"
+	[ "$sc" = 1 ] && [ "$p1" = "$p2" ] && pass thermald
+}
+
+items=$1; [ "$items" = all ] && items="logd game millet map camera empty jump thermald"
+[ -n "$items" ] || { echo "usage: $0 <logd|game|millet|map|camera|empty|jump|thermald|all>"; exit 2; }
 for it in $items; do
 	backup; "check_$it"; restore
 done

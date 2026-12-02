@@ -405,3 +405,21 @@ if test "$(show_value '跳电修复模式')" == "true"; then
 fi
 
 restart_mi_thermald
+
+# 开机 / 热重载时重启一次 mi_thermald 后写一次温控档位, 之后不再碰 (不再由简介程序反复重启)。
+# 重启是异步的 (nohup 和 init 的 ctl.restart 各起一个实例), 等进程列表连续 3 秒不变再写,
+# 否则 sconfig 会被刚起来的 mi_thermald 覆盖。最多等 15 秒。
+thermald_prev=""
+thermald_stable=0
+for _ in $(seq 15); do
+	sleep 1
+	thermald_now=$(pidof mi_thermald)
+	if [ -n "$thermald_now" ] && [ "$thermald_now" = "$thermald_prev" ]; then
+		thermald_stable=$((thermald_stable + 1))
+		[ "$thermald_stable" -ge 3 ] && break
+	else
+		thermald_stable=0
+	fi
+	thermald_prev=$thermald_now
+done
+echo 1 >/sys/class/thermal/thermal_message/sconfig 2>/dev/null

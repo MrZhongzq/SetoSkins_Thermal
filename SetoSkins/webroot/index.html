@@ -1520,14 +1520,7 @@ async function saveAndApply() {
     await execCmd('sh "' + modDir + '/lib/seto_launch.sh" restart "' + modDir + '" >/dev/null 2>&1');
     configText = content;
 
-    // Restart thermal daemons
-    await execCmd(
-      'pkill -9 -f mi_thermald 2>/dev/null; ' +
-      'sleep 0.5; ' +
-      'for i in $(which -a mi_thermald 2>/dev/null); do nohup "$i" >/dev/null 2>&1 & done; ' +
-      'setprop ctl.restart mi_thermald 2>/dev/null; ' +
-      'setprop ctl.restart thermal 2>/dev/null'
-    );
+    // 温控守护进程由上面 restart 里重跑的 Seto_fuckthermal.sh 重启一次, 这里不再重复重启
 
     showToast(t("msg.saved"), false);
     updateStatus();

@@ -57,7 +57,7 @@ seto_launch_all() {
 # <模块根>: 停掉 seto_launch_all 启动的所有进程; SetoLog 不动 (充电日志跨热重载保持)
 seto_stop_all() {
 	local p
-	for p in Seto_fuckthermal Seto_description $SETO_CONFLICT_BINS; do
+	for p in Seto_fuckthermal Seto_desc $SETO_CONFLICT_BINS; do
 		pkill -f "$p" 2>/dev/null
 	done
 	# system/ 下其它 .sh 后台脚本也一并停掉
