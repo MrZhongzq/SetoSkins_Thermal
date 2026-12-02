@@ -2,19 +2,49 @@
 
 用法: python tests/build_local.py <version> <versionCode>
 输出: out/SetoSkins_Thermal_<version>.zip, 并打印其路径
+需要本机有 Go: 打包前编译 src/seto_desc -> 包内 system/Seto_desc
 """
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "SetoSkins"
 OUT = ROOT / "out"
+GO_SRC = ROOT / "src" / "seto_desc"
 EXCLUDE_TOP = {"工口本"}
+# 仓库里可能残留的编译产物, 打包时一律用现编译的
+EXCLUDE_REL = {"system/Seto_desc"}
 # 文本文件统一 LF (promote.yml 也对 .sh 做了 sed 's/\r$//')
 LF_SUFFIXES = {".sh", ".prop", ".conf", ".rc", ".xml"}
 LF_NAMES = {"update-binary", "updater-script"}
+
+
+def build_seto_desc(out_file: Path) -> bool:
+    go = shutil.which("go")
+    if not go:
+        print("error: 找不到 go, 无法编译 src/seto_desc", file=sys.stderr)
+        return False
+    env = dict(os.environ, CGO_ENABLED="0", GOOS="linux", GOARCH="arm64")
+    r = subprocess.run(
+        [go, "build", "-trimpath", "-ldflags", "-s -w", "-o", str(out_file), "."],
+        cwd=GO_SRC, env=env,
+    )
+    if r.returncode != 0:
+        print("error: 编译 Seto_desc 失败", file=sys.stderr)
+        return False
+    return True
+
+
+def add(zf: zipfile.ZipFile, name: str, data: bytes) -> None:
+    info = zipfile.ZipInfo(name)
+    info.compress_type = zipfile.ZIP_DEFLATED
+    info.external_attr = 0o755 << 16
+    zf.writestr(info, data)
 
 
 def main() -> int:
@@ -23,22 +53,24 @@ def main() -> int:
         return 2
     version, code = sys.argv[1], sys.argv[2]
     OUT.mkdir(exist_ok=True)
-    zip_path = OUT / f"SetoSkins_Thermal_{version}.zip"
-    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-        for path in sorted(SRC.rglob("*")):
-            rel = path.relative_to(SRC)
-            if rel.parts[0] in EXCLUDE_TOP or not path.is_file():
-                continue
-            data = path.read_bytes()
-            if path.suffix in LF_SUFFIXES or path.name in LF_NAMES:
-                data = data.replace(b"\r\n", b"\n")
-            if rel.as_posix() in ("module.prop", "customize.sh"):
-                data = data.replace(b"__VERSIONCODE__", code.encode())
-                data = data.replace(b"__VERSION__", version.encode())
-            info = zipfile.ZipInfo(rel.as_posix())
-            info.compress_type = zipfile.ZIP_DEFLATED
-            info.external_attr = 0o755 << 16
-            zf.writestr(info, data)
+    with tempfile.TemporaryDirectory() as tmp:
+        desc_bin = Path(tmp) / "Seto_desc"
+        if not build_seto_desc(desc_bin):
+            return 1
+        zip_path = OUT / f"SetoSkins_Thermal_{version}.zip"
+        with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+            for path in sorted(SRC.rglob("*")):
+                rel = path.relative_to(SRC)
+                if rel.parts[0] in EXCLUDE_TOP or rel.as_posix() in EXCLUDE_REL or not path.is_file():
+                    continue
+                data = path.read_bytes()
+                if path.suffix in LF_SUFFIXES or path.name in LF_NAMES:
+                    data = data.replace(b"\r\n", b"\n")
+                if rel.as_posix() in ("module.prop", "customize.sh"):
+                    data = data.replace(b"__VERSIONCODE__", code.encode())
+                    data = data.replace(b"__VERSION__", version.encode())
+                add(zf, rel.as_posix(), data)
+            add(zf, "system/Seto_desc", desc_bin.read_bytes())
     print(zip_path)
     return 0
 

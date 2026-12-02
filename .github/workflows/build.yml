@@ -27,6 +27,19 @@ jobs:
           echo "base_code=${BASE_CODE}" >> $GITHUB_ENV
           echo "zip_name=SetoSkins_Thermal_${DISPLAY_VERSION}.zip" >> $GITHUB_ENV
 
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: src/seto_desc/go.mod
+
+      - name: Build Seto_desc
+        run: |
+          cd src/seto_desc
+          go vet ./...
+          go test ./...
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o "$GITHUB_WORKSPACE/SetoSkins/system/Seto_desc" .
+          chmod 755 "$GITHUB_WORKSPACE/SetoSkins/system/Seto_desc"
+
       - name: 2. Build module zip
         run: |
           mkdir -p "$GITHUB_WORKSPACE"/GithubRelease

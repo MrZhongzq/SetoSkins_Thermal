@@ -29,5 +29,14 @@ if [ -f SetoSkins/webroot/index.html ]; then
 		echo "FAIL js  SetoSkins/webroot/index.html (inline)"; echo "$out" | sed 's/^/    /'; fail=1
 	fi
 fi
+# Go: go vet + gofmt (本机有 go 时)
+if command -v go >/dev/null 2>&1 && [ -d src/seto_desc ]; then
+	if ! out=$(cd src/seto_desc && go vet ./... 2>&1); then
+		echo "FAIL go  vet"; echo "$out" | sed 's/^/    /'; fail=1
+	fi
+	if [ -n "$(cd src/seto_desc && gofmt -l .)" ]; then
+		echo "FAIL go  gofmt: $(cd src/seto_desc && gofmt -l . | tr '\n' ' ')"; fail=1
+	fi
+fi
 [ "$fail" -eq 0 ] && echo "lint OK"
 exit $fail
