@@ -64,12 +64,30 @@ check_camera() {
 }
 
 check_empty() {
-	set_key 温控空文件挂载 true; run_ft
+	# 上游设计: 跳电修复会清空 vendor/etc, 两者不能同开 (WebUI 有提示)
+	set_key 跳电修复模式 false; set_key 温控空文件挂载 true; run_ft
 	[ -f "$ROOT/system/vendor/etc/mi_thermal_break.cfg" ] && pass empty_copy || fail empty_copy "cloud/vendor/etc not copied"
 }
 
-items=$1; [ "$items" = all ] && items="logd game millet map camera empty"
-[ -n "$items" ] || { echo "usage: $0 <logd|game|millet|map|camera|empty|all>"; exit 2; }
+# 跳电修复模式: 除排除的档位外, 每个档位都应是跳电修复配置 (Z2.5 的行为; 上游只换 normal)
+check_jump() {
+	set_key 跳电修复模式 true; run_ft
+	if [ -f /system/vendor/odm/etc/thermal-normal.conf ]; then src=/odm/etc; else src=/vendor/etc; fi
+	want=$ROOT/system/cloud/thermal/thermal-normal.conf
+	miss=""; n=0
+	for f in $src/thermal-*.conf; do
+		name=${f##*/}
+		case "$name" in
+		thermal-map*.conf | thermal-region-map.conf | thermal-odm-map.conf | thermal-engine*.conf | thermal-backup.conf | *camera*.conf | *-4k.conf | *-8k.conf | *chg-only*.conf) continue ;;
+		esac
+		n=$((n + 1))
+		cmp -s "$want" "$TC/$name" || miss="$miss $name"
+	done
+	[ -z "$miss" ] && pass "jump ($n profiles)" || fail jump "not jump-fix config:$(echo $miss | wc -w)/$n e.g.$(echo $miss | cut -d' ' -f1-3)"
+}
+
+items=$1; [ "$items" = all ] && items="logd game millet map camera empty jump"
+[ -n "$items" ] || { echo "usage: $0 <logd|game|millet|map|camera|empty|jump|all>"; exit 2; }
 for it in $items; do
 	backup; "check_$it"; restore
 done

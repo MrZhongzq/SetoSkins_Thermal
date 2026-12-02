@@ -390,6 +390,16 @@ if test "$(show_value '跳电修复模式')" == "true"; then
 		cp -f "$MODDIR/cloud/thermal/thermal-normal.conf" "/data/vendor/thermal/config/thermal-${var_device_trans}-normal.conf"
 		cp -f "$MODDIR/cloud/thermal/thermal-normal.conf" "$MODDIR/vendor/etc/thermal-${var_device_trans}-normal.conf"
 	fi
+
+	# 所有档位统一用跳电修复配置: 只换 normal 的话, 一切到游戏/导航/通话等档位就是满血原厂温控。
+	# 跳电修复配置去掉了限频/压亮度/高温警报, 但保留 MONITOR-BAT / BCL 等电池保护回路。
+	if [ -f /system/vendor/odm/etc/thermal-normal.conf ]; then jump_src=/odm/etc; else jump_src=/vendor/etc; fi
+	for file in $jump_src/thermal-*.conf; do
+		[ -f "$file" ] || continue
+		filename=${file##*/}
+		seto_is_excluded_profile "$filename" && continue
+		cp -f "$MODDIR/cloud/thermal/thermal-normal.conf" "/data/vendor/thermal/config/$filename"
+	done
 fi
 
 restart_mi_thermald
