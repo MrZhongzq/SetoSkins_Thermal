@@ -1,5 +1,10 @@
 #!/system/bin/sh
 MODDIR=${0%/*}
+# 本脚本位于 <模块根>/system/: $MODDIR/{cloud,vendor,bin,etc} 是 system 覆盖层,
+# 模块根上的东西 (system.prop、跳电请执行/ 等) 必须用 $ROOTDIR。
+ROOTDIR=${MODDIR%/*}
+# 旧版本把 system.prop 误写进了 system/ 下 (不会被加载), 清掉残留
+rm -f "$MODDIR/system.prop"
 
 var_device=$(getprop ro.product.device)
 status=$(cat /sys/class/power_supply/battery/status)
@@ -7,15 +12,28 @@ capacity=$(cat /sys/class/power_supply/battery/capacity)
 temp=$(expr $(cat /sys/class/power_supply/battery/temp) / 10)
 
 # 修复：提前创建目标文件夹防止 mv 失败，并增加文件存在性判断
-if [ -f "$MODDIR/执行作者主页.sh" ]; then
-	mkdir -p "$MODDIR/乱七八糟"
-	mv "$MODDIR/执行作者主页.sh" "$MODDIR/乱七八糟/执行作者主页.sh"
+if [ -f "$ROOTDIR/执行作者主页.sh" ]; then
+	mkdir -p "$ROOTDIR/乱七八糟"
+	mv "$ROOTDIR/执行作者主页.sh" "$ROOTDIR/乱七八糟/执行作者主页.sh"
 fi
 
 file1=/data/adb/modules/SetoSkins/配置.prop
 file2=$(ls /sys/class/power_supply/battery/*charge_current /sys/class/power_supply/battery/current_max /sys/class/power_supply/battery/thermal_input_current 2>/dev/null | tr '\n' ' ')
 file3=$(ls /sys/class/power_supply/*/constant_charge_current_max /sys/class/power_supply/*/fast_charge_current /sys/class/power_supply/*/thermal_input_current 2>/dev/null | tr '\n' ' ')
 file4=$(ls /sys/class/power_supply/battery/charge_control_limit 2>/dev/null | tr '\n' ' ')
+
+# 枚举覆盖时保持原厂的档位, 命中返回 0:
+# - 档位映射表: 被覆盖后 mi_thermald 找不到档位
+# - camera / 4k / 8k: 由「关闭相机温控」「关闭录制温控」两个开关单独管理
+# - chg-only: 充电专用档位, 覆盖后边充边玩会失去充电过热保护
+seto_is_excluded_profile() {
+	case "$1" in
+	thermal-map*.conf | thermal-region-map.conf | thermal-odm-map.conf | thermal-engine*.conf | thermal-backup.conf) return 0 ;;
+	*camera*.conf | *-4k.conf | *-8k.conf) return 0 ;;
+	*chg-only*.conf) return 0 ;;
+	esac
+	return 1
+}
 
 show_value() {
 	value=$1
@@ -53,7 +71,8 @@ fi
 
 if test "$(show_value '温控空文件挂载')" == "true" && test "$thermal_restore_count" -eq 0; then
 	cp -f -r $MODDIR/cloud/vendor/bin/ $MODDIR/vendor/
-	cp -f -r $MODDIR/cloud/system/vendor/etc/* $MODDIR/vendor/etc/
+	mkdir -p $MODDIR/vendor/etc
+	cp -f -r $MODDIR/cloud/vendor/etc/* $MODDIR/vendor/etc/
 	cp -f -r $MODDIR/cloud/lib64/ $MODDIR
 	cp -f -r $MODDIR/cloud/bin/ $MODDIR
 	cp -f -r $MODDIR/cloud/etc/ $MODDIR
@@ -88,6 +107,8 @@ if test "$(show_value '跳电修复模式')" == "false"; then
 			for file in $THERMAL_SRC/thermal-*; do
 				if [ -f "$file" ]; then
 					filename=$(basename "$file")
+					# 排除的档位连覆盖层里的旧副本一起清掉, 否则下次开机仍会被挂载
+					if seto_is_excluded_profile "$filename"; then rm -f "$THERMAL_DST/$filename"; continue; fi
 					cp -f "$MODDIR/cloud/thermal/thermal-per-huanji.conf" "$THERMAL_DST/$filename"
 				fi
 			done
@@ -97,6 +118,7 @@ if test "$(show_value '跳电修复模式')" == "false"; then
 				for file in $THERMAL_SRC/thermal-*; do
 					if [ -f "$file" ]; then
 						filename=$(basename "$file")
+						seto_is_excluded_profile "$filename" && continue
 						cp -f "$MODDIR/cloud/thermal/thermal-per-huanji.conf" "/data/vendor/thermal/config/$filename"
 					fi
 				done
@@ -311,7 +333,9 @@ restart_mi_thermald
 fi
 
 if test "$(show_value '关闭millet')" == "true"; then
-	mv $MODDIR/cloud/post-fs-data.sh /data/adb/post-fs-data.d/post-fs-data.sh
+	# cp 而不是 mv: mv 会把源文件搬走, 关掉再打开就失效
+	mkdir -p /data/adb/post-fs-data.d
+	cp -f $MODDIR/cloud/post-fs-data.sh /data/adb/post-fs-data.d/post-fs-data.sh
 elif test "$(show_value '关闭millet')" == "false"; then
 	rm -rf /data/adb/post-fs-data.d/post-fs-data.sh
 fi
@@ -325,28 +349,33 @@ fi
 
 
 if test "$(show_value '关闭logd')" == "true"; then
-	cp -f -r $MODDIR/cloud/files/* $MODDIR
-	touch $MODDIR/system.prop
-	printf "persist.logd.limit=OFF\npersist.logd.size=65536\npersist.logd.size.crash=1M\npersist.logd.size.radio=1M\npersist.logd.size.system=1M\nlog.tag.stats_log=OFF\nro.logd.size=64K\nro.logd.size.stats=64K" >$MODDIR/system.prop
+	# 覆盖层 (bin/ etc/ vendor/) 和 Seto_log.sh 进 system/; system.prop 单独写到模块根
+	for f in $MODDIR/cloud/files/*; do
+		[ "${f##*/}" = system.prop ] || cp -f -r "$f" $MODDIR/
+	done
+	touch $ROOTDIR/system.prop
+	sed -i '/logd/d;/log.tag.stats_log/d' $ROOTDIR/system.prop
+	printf "persist.logd.limit=OFF\npersist.logd.size=65536\npersist.logd.size.crash=1M\npersist.logd.size.radio=1M\npersist.logd.size.system=1M\nlog.tag.stats_log=OFF\nro.logd.size=64K\nro.logd.size.stats=64K\n" >>$ROOTDIR/system.prop
 elif test "$(show_value '关闭logd')" == "false"; then
 	rm -rf $MODDIR/bin/*log*
 	rm -rf $MODDIR/etc/init/*log*
-	rm -rf $MODDIR/vendor/bin/tcp $MODDIR/vendor/bin/fdump
+	rm -rf $MODDIR/vendor/bin/tcpdump
 	rm -rf $MODDIR/vendor/bin/cnss_diag
 	rm -rf $MODDIR/vendor/bin/log
-	rm -rf $MODDIR/Seto_logd.sh
-	sed -i '/log/d' $MODDIR/system.prop
+	rm -rf $MODDIR/Seto_log.sh
+	[ -f $ROOTDIR/system.prop ] && sed -i '/log/d' $ROOTDIR/system.prop
 fi
 
 if test "$(show_value '加快部分游戏启动速度')" == "true"; then
-	printf "debug.game.video.speed=true\ndebug.game.video.support=true\n" >>$MODDIR/system.prop
+	touch $ROOTDIR/system.prop
+	sed -i '/debug.game.video.speed=true/d;/debug.game.video.support=true/d' $ROOTDIR/system.prop
+	printf "debug.game.video.speed=true\ndebug.game.video.support=true\n" >>$ROOTDIR/system.prop
 elif test "$(show_value '加快部分游戏启动速度')" == "false"; then
-	sed -i '/debug.game.video.speed=true/d' $MODDIR/system.prop
-	sed -i '/debug.game.video.support=true/d' $MODDIR/system.prop
+	[ -f $ROOTDIR/system.prop ] && sed -i '/debug.game.video.speed=true/d;/debug.game.video.support=true/d' $ROOTDIR/system.prop
 fi
 
 if test "$(show_value '跳电修复模式')" == "true"; then
-	sh $MODDIR/跳电请执行/root权限运行.sh
+	sh $ROOTDIR/跳电请执行/root权限运行.sh
 	setprop ctl.restart thermal-engine
 	setprop ctl.restart mi_thermald
 	setprop ctl.restart thermal_manager

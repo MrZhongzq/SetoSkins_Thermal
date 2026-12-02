@@ -13,7 +13,6 @@ rm -rf $MODDIR/配置.prop.bak
 rm -rf $MODDIR/log.log
 chmod -R 777 "$MODDIR"
 PERSISTENT_DIR="/data/adb/modules/SetoSkins"
-mv -f "$MODDIR/system/配置.prop" "$PERSISTENT_DIR/配置.prop"
 [ -f "$PERSISTENT_DIR/无温控应用.prop" ] && mv -f "$PERSISTENT_DIR/无温控应用.prop" "$MODDIR/无温控应用.prop" 2>/dev/null || true
 [ -f "$PERSISTENT_DIR/旁路充电配置.prop" ] && mv -f "$PERSISTENT_DIR/旁路充电配置.prop" "$MODDIR/旁路充电配置.prop" 2>/dev/null || true
 dq=$(cat /sys/class/power_supply/battery/charge_full)
