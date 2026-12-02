@@ -62,30 +62,9 @@ echo -e "$(date) 模块启动\n电池循环次数: $CYCLE_COUNT\n电池容量: $
 	else
 	rm -rf $MODDIR/log.log
 fi
-# 充电控制开关冲突检测
-show_prop_value() {
-    grep -E "^$1=" "$2" 2>/dev/null | head -n 1 | sed 's/.*=//g'
-}
-skip_bins=""
-# 调速类开关与旁路开关中任意两个为 true 时，跳过会互相冲突的充电控制二进制
-conflict_count=0
-for key in '修改最大电流数' '充电调速' '自定义阶梯模式' '亮息屏调速' '当电流低于阈值执行停充' '分应用调速' '无温控应用'; do
-    [ "$(show_prop_value "$key" "$PERSISTENT_DIR/配置.prop")" = "true" ] && conflict_count=$((conflict_count + 1))
-done
-BYPASS_PROP="$MODDIR/旁路充电配置.prop"
-for key in '全局旁路' '分应用旁路'; do
-    [ "$(show_prop_value "$key" "$BYPASS_PROP")" = "true" ] && conflict_count=$((conflict_count + 1))
-done
-[ "$conflict_count" -ge 2 ] && skip_bins="SetoCharge Seto_temp_threshold SetoSpecificApp SetoSpecificCurrent SetoStop"
-# 启动二进制文件（排除 .sh 脚本和 SetoLog，SetoLog 按配置条件启动）
-for bin in $MODDIR/system/Seto*; do
-    case "$bin" in
-        *.sh) continue ;;
-        */SetoLog) continue ;;
-    esac
-    case " $skip_bins " in *" ${bin##*/} "*) continue ;; esac
-    [ -f "$bin" ] && nohup "$bin" >/dev/null 2>&1 &
-done
+# 启动 Seto 二进制 (冲突检测与跳过规则见 lib/seto_launch.sh, 与 WebUI 热重载共用)
+. "$MODDIR/lib/seto_launch.sh"
+seto_launch_bins "$MODDIR"
 # Restore base module.prop if cloud version exists (for description update loop)
 [ -f "$MODDIR/system/cloud/module.prop" ] && cp "$MODDIR/system/cloud/module.prop" "$MODDIR/module.prop"
 echo 0 >/data/vendor/thermal/thermal-global-mode
@@ -109,9 +88,7 @@ chmod 777 /sys/class/power_supply/bms/temp
 echo '0' >/sys/class/power_supply/battery/step_charging_enabled
 echo '0' >/sys/class/power_supply/battery/input_suspend
 
-for scripts in $MODDIR/system/*.sh; do
-	nohup /system/bin/sh $scripts 2>&1 &
-done
+seto_launch_scripts "$MODDIR"
 
 if test "$(show_value '当电流低于阈值执行停充')" == "true"; then
 	echo -e "停充模式：开启" >>"$MODDIR"/log.log
