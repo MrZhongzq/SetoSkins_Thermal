@@ -81,69 +81,73 @@ if [ -d "/data/media/0/Android/备份温控（请勿删除）" ]; then
 fi
 
 ##########################
-# Config Restore (automatic)
+# Config Restore (音量键选择, 默认保留)
 ##########################
-
 PERSISTENT_DIR="/data/adb/SetoSkins"
-mkdir -p "$PERSISTENT_DIR" 2>/dev/null || true
-
-# 删除旧配置.prop，每次安装都重新生成
-rm -f "$PERSISTENT_DIR/配置.prop" 2>/dev/null || true
-
-# 检测旧模块目录是否有需要保留的配置
 OLD_MODULE="/data/adb/modules/SetoSkins"
+# 二进制和 WebUI 读写的附属配置, 都在模块根
+SIDE_FILES="无温控应用.prop 旁路充电配置.prop 分应用调速.prop 旁路充电名单.prop"
+mkdir -p "$PERSISTENT_DIR" 2>/dev/null || true
+. "$MODPATH/lib/config_migrate.sh"
 
-if [ -f "$OLD_MODULE/无温控应用.prop" ] || [ -f "$OLD_MODULE/旁路充电配置.prop" ]; then
-    lang_print "- 检测到旧配置文件，正在备份..." "- Detected old config files, backing up..."
-
-    [ -f "$OLD_MODULE/无温控应用.prop" ] && \
-        cp -f "$OLD_MODULE/无温控应用.prop" "$PERSISTENT_DIR/无温控应用.prop" 2>/dev/null || true
-
-    [ -f "$OLD_MODULE/旁路充电配置.prop" ] && \
-        cp -f "$OLD_MODULE/旁路充电配置.prop" "$PERSISTENT_DIR/旁路充电配置.prop" 2>/dev/null || true
-
-    lang_print "- 无温控应用和旁路充电配置已备份" "- Config files backed up"
-fi
-
-# 每次安装重新生成默认配置.prop
 identify
 
-# 恢复无温控应用
-if [ -f "$PERSISTENT_DIR/无温控应用.prop" ]; then
-    cp -f "$PERSISTENT_DIR/无温控应用.prop" "$MODPATH/无温控应用.prop" 2>/dev/null || true
+# 旧配置来源: 先旧模块目录, 再持久化目录 (WebUI 每次保存都会同步一份过去)
+OLD_CFG=""
+for f in "$OLD_MODULE/配置.prop" "$PERSISTENT_DIR/配置.prop"; do
+    if [ -f "$f" ]; then OLD_CFG=$f; break; fi
+done
+side_src() { # <文件名>: 打印旧附属文件路径, 没有则不输出
+    if [ -f "$OLD_MODULE/$1" ]; then echo "$OLD_MODULE/$1"
+    elif [ -f "$PERSISTENT_DIR/$1" ]; then echo "$PERSISTENT_DIR/$1"; fi
+}
+HAS_OLD=0
+[ -n "$OLD_CFG" ] && HAS_OLD=1
+for n in $SIDE_FILES; do [ -n "$(side_src "$n")" ] && HAS_OLD=1; done
+
+KEEP_CONFIG=1
+if [ "$HAS_OLD" = 1 ]; then
+    ui_print "—————————————————————————"
+    lang_print "- 检测到已有配置" "- Existing config found"
+    lang_print "-   音量+ 保留配置（默认，10 秒后自动选择）" "-   Vol+ keep config (default, auto in 10s)"
+    lang_print "-   音量- 恢复默认配置" "-   Vol- reset to defaults"
+    ui_print "—————————————————————————"
+    seto_choose_keep 10 || KEEP_CONFIG=0
 fi
 
-# 恢复旁路充电配置
-if [ -f "$PERSISTENT_DIR/旁路充电配置.prop" ]; then
-    cp -f "$PERSISTENT_DIR/旁路充电配置.prop" "$MODPATH/旁路充电配置.prop" 2>/dev/null || true
-fi
+if [ "$HAS_OLD" = 1 ] && [ "$KEEP_CONFIG" = 1 ]; then
+    lang_print "- 保留配置" "- Keeping config"
+    if [ -n "$OLD_CFG" ]; then
+        seto_migrate_config "$OLD_CFG" "$MODPATH/配置.prop" "$MODPATH/配置.prop.new" 2>"$MODPATH/.dropped"
+        mv -f "$MODPATH/配置.prop.new" "$MODPATH/配置.prop"
+        while IFS= read -r line; do
+            lang_print "-   已不再使用的配置项: ${line#dropped: }" "-   No longer used: ${line#dropped: }"
+        done <"$MODPATH/.dropped"
+        rm -f "$MODPATH/.dropped"
+        cp -f "$MODPATH/配置.prop" "$PERSISTENT_DIR/配置.prop" 2>/dev/null || true
+    fi
+    for n in $SIDE_FILES; do
+        src=$(side_src "$n")
+        [ -n "$src" ] || continue
+        cp -f "$src" "$MODPATH/$n" 2>/dev/null || true
+        [ "$src" = "$PERSISTENT_DIR/$n" ] || cp -f "$src" "$PERSISTENT_DIR/$n" 2>/dev/null || true
+    done
 
-lang_print "- 已恢复无温控应用和旁路充电配置" "- Config files restored"
-
-# 开机后3秒再次恢复配置
-if [ -f "$PERSISTENT_DIR/无温控应用.prop" ] || [ -f "$PERSISTENT_DIR/旁路充电配置.prop" ]; then
-
-cat > /data/adb/service.d/seto_restore_config.sh << 'RESTOREEOF'
+    # 开机后 3 秒再恢复一次附属配置 (沿用上游做法), 执行一次后自删
+    mkdir -p /data/adb/service.d
+    cat >/data/adb/service.d/seto_restore_config.sh <<RESTOREEOF
 #!/system/bin/sh
 sleep 3
-
-PERSISTENT_DIR="/data/adb/SetoSkins"
-MODULE_DIR="/data/adb/modules/SetoSkins"
-
-if [ -d "$MODULE_DIR" ]; then
-    if [ -f "$PERSISTENT_DIR/无温控应用.prop" ]; then
-        cp -f "$PERSISTENT_DIR/无温控应用.prop" "$MODULE_DIR/无温控应用.prop" 2>/dev/null
-    fi
-
-    if [ -f "$PERSISTENT_DIR/旁路充电配置.prop" ]; then
-        cp -f "$PERSISTENT_DIR/旁路充电配置.prop" "$MODULE_DIR/旁路充电配置.prop" 2>/dev/null
-    fi
-fi
-rm -f "$0"
+for n in $SIDE_FILES; do
+    [ -f "$PERSISTENT_DIR/\$n" ] && [ -d "$OLD_MODULE" ] && cp -f "$PERSISTENT_DIR/\$n" "$OLD_MODULE/\$n" 2>/dev/null
+done
+rm -f "\$0"
 RESTOREEOF
-
-chmod 755 /data/adb/service.d/seto_restore_config.sh 2>/dev/null || true
-
+    chmod 755 /data/adb/service.d/seto_restore_config.sh 2>/dev/null || true
+else
+    if [ "$HAS_OLD" = 1 ]; then lang_print "- 已恢复默认配置" "- Config reset to defaults"; fi
+    rm -f "$PERSISTENT_DIR"/*.prop 2>/dev/null || true
+    rm -f /data/adb/service.d/seto_restore_config.sh 2>/dev/null || true
 fi
 
 ##########################
