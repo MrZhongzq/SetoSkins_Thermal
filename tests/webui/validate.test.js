@@ -50,6 +50,17 @@ test("jump_fix_with_empty_mount is a warning", () => {
   assert.deepEqual(r, [{ level: "warn", code: "jump_fix_with_empty_mount", keys: ["跳电修复模式", "温控空文件挂载"] }]);
 });
 
+test("jump_fix_overrides_restore warns when jump fix is on with a restore option", () => {
+  const r = validateConfig({ 跳电修复模式: T, 还原性能模式温控: T }, {});
+  assert.deepEqual(r, [{ level: "warn", code: "jump_fix_overrides_restore", keys: ["跳电修复模式", "还原性能模式温控"] }]);
+  assert.deepEqual(codes({ 跳电修复模式: T }), []);
+});
+
+test("关闭logd is marked as reboot-required", () => {
+  const it = CONFIG_LAYOUT.flatMap((g) => g.items).find((x) => x.key === "关闭logd");
+  assert.equal(it.reboot, true);
+});
+
 test("upstream defaults are valid", () => {
   assert.deepEqual(codes(TEMPLATE), []);
 });
@@ -101,7 +112,7 @@ test("conflict messages exist in all four languages", () => {
   for (const lang of ["en", "zh-CN", "zh-TW", "ja"]) {
     const block = langBlock(lang);
     for (const k of ["conflict.title", "conflict.thermal_with_empty_mount", "conflict.thermal_restore_multi",
-      "conflict.charge_conflict", "conflict.jump_fix_with_empty_mount", "btn.save_anyway", "btn.back"]) {
+      "conflict.charge_conflict", "conflict.jump_fix_with_empty_mount", "conflict.jump_fix_overrides_restore", "btn.save_anyway", "btn.back"]) {
       assert.ok(block.includes(`"${k}":`), `${lang} ${k}`);
     }
   }

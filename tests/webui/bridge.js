@@ -10,8 +10,7 @@ const { spawn } = require("node:child_process");
 const ROOT = path.resolve(__dirname, "..", "..");
 const WEBROOT = path.join(ROOT, "SetoSkins", "webroot");
 const PORT = Number(process.argv[2] || 8765);
-const DEVICE = process.env.SETO_DEVICE ||
-  fs.readFileSync(path.join(ROOT, "out", ".device"), "utf8").trim();
+let DEVICE = "";
 
 const SHIM = `<script>
 window.ksu = { exec(cmd, opts, cb) {
@@ -36,23 +35,40 @@ function execOnDevice(cmd) {
   });
 }
 
-http.createServer(async (req, res) => {
-  if (req.method === "POST" && req.url === "/__exec") {
-    let body = "";
-    req.on("data", (d) => (body += d));
-    req.on("end", async () => {
-      const r = await execOnDevice(body);
-      console.log(`[exec errno=${r.errno}] ${body.slice(0, 160).replace(/\n/g, " ")}`);
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(r));
-    });
-    return;
-  }
-  const rel = decodeURIComponent(req.url.split("?")[0]).replace(/^\/+/, "") || "index.html";
-  const file = path.resolve(WEBROOT, rel);
-  if (!file.startsWith(WEBROOT) || !fs.existsSync(file)) { res.writeHead(404); res.end(); return; }
-  let data = fs.readFileSync(file);
-  if (rel === "index.html") data = Buffer.from(data.toString("utf8").replace("<script", SHIM + "\n<script"));
-  res.writeHead(200, { "Content-Type": TYPES[path.extname(file)] || "application/octet-stream" });
-  res.end(data);
-}).listen(PORT, "127.0.0.1", () => console.log(`WebUI bridge: http://127.0.0.1:${PORT}/  device=${DEVICE}`));
+// 只接受本页发起的请求: Host 必须是 127.0.0.1/localhost:端口 (防 DNS rebinding),
+// Origin 必须同源 (浏览器里任何网页都能对 127.0.0.1 发 simple POST, 不校验就等于把手机 root 交出去)
+function isAllowedRequest(req, port) {
+  const host = req.headers.host || "";
+  const origin = req.headers.origin;
+  const allowed = [`127.0.0.1:${port}`, `localhost:${port}`];
+  if (!allowed.includes(host)) return false;
+  return origin !== undefined && allowed.some((h) => origin === `http://${h}`);
+}
+
+function main() {
+  DEVICE = process.env.SETO_DEVICE || fs.readFileSync(path.join(ROOT, "out", ".device"), "utf8").trim();
+  http.createServer(async (req, res) => {
+    if (req.method === "POST" && req.url === "/__exec") {
+      if (!isAllowedRequest(req, PORT)) { res.writeHead(403); res.end(); return; }
+      let body = "";
+      req.on("data", (d) => (body += d));
+      req.on("end", async () => {
+        const r = await execOnDevice(body);
+        console.log(`[exec errno=${r.errno}] ${body.slice(0, 160).replace(/\n/g, " ")}`);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(r));
+      });
+      return;
+    }
+    const rel = decodeURIComponent(req.url.split("?")[0]).replace(/^\/+/, "") || "index.html";
+    const file = path.resolve(WEBROOT, rel);
+    if (!file.startsWith(WEBROOT) || !fs.existsSync(file)) { res.writeHead(404); res.end(); return; }
+    let data = fs.readFileSync(file);
+    if (rel === "index.html") data = Buffer.from(data.toString("utf8").replace("<script", SHIM + "\n<script"));
+    res.writeHead(200, { "Content-Type": TYPES[path.extname(file)] || "application/octet-stream" });
+    res.end(data);
+  }).listen(PORT, "127.0.0.1", () => console.log(`WebUI bridge: http://127.0.0.1:${PORT}/  device=${DEVICE}`));
+}
+
+if (require.main === module) main();
+module.exports = { isAllowedRequest };

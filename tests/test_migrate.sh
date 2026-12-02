@@ -51,6 +51,20 @@ test_migrate_new_key_wins_over_alias() {
 	assert_eq true "$(value_of 充电调速)" "new key last"
 }
 
+test_migrate_empty_new_key_takes_alias_value() {
+	local d; d=$(mktemp -d)
+	# Z2.5 的 WebUI 会在末尾留一行空的新键名, 而二进制实际读的是旧键名
+	printf '锁屏限制电流=500000\n息屏限制电流=\n' >"$d/old"
+	migrate "$d/old"
+	assert_eq 500000 "$(value_of 息屏限制电流)" "alias value kept when new key empty"
+	printf '息屏限制电流=\n锁屏限制电流=500000\n' >"$d/old"
+	migrate "$d/old"
+	assert_eq 500000 "$(value_of 息屏限制电流)" "order independent"
+	printf '息屏限制电流=300000\n锁屏限制电流=500000\n' >"$d/old"
+	migrate "$d/old"
+	assert_eq 300000 "$(value_of 息屏限制电流)" "non-empty new key still wins"
+}
+
 test_migrate_crlf_old_file() {
 	local d; d=$(mktemp -d)
 	printf '跳电修复模式=true\r\n' >"$d/old"

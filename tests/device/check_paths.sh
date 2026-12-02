@@ -37,6 +37,14 @@ check_logd() {
 	grep -q 'persist.logd' "$ROOT/system.prop" 2>/dev/null && fail logd_off "logd props remain after 关闭logd=false"
 	[ -e "$ROOT/system/Seto_log.sh" ] && fail logd_off "system/Seto_log.sh remains after 关闭logd=false"
 	[ -e "$ROOT/system/vendor/bin/tcpdump" ] && fail logd_off "system/vendor/bin/tcpdump remains"
+	# 关闭时要停掉正在跑的 Seto_log.sh (每 5 分钟杀一次 logd)。用同名的 sleep 占位, 不在手机上真跑它
+	mkdir -p /data/local/tmp/seto_stub
+	printf 'while :; do sleep 1; done\n' >/data/local/tmp/seto_stub/Seto_log.sh
+	sh /data/local/tmp/seto_stub/Seto_log.sh >/dev/null 2>&1 &
+	sleep 1
+	set_key 关闭logd false; run_ft
+	pgrep -f Seto_log.sh >/dev/null && { fail logd_off "Seto_log.sh still running after 关闭logd=false"; pkill -f Seto_log.sh; }
+	rm -rf /data/local/tmp/seto_stub
 	[ "$rc" = 0 ] && pass logd
 }
 

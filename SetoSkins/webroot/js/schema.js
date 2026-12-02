@@ -103,7 +103,7 @@ const CONFIG_LAYOUT = [
     section: "sec.miui",
     items: [
       { key: "全局高刷（和dfps冲突）", type: "toggle" },
-      { key: "关闭logd", type: "toggle" },
+      { key: "关闭logd", type: "toggle", reboot: true },
       { key: "关闭millet", type: "toggle" },
       { key: "关闭锁游戏分辨率（记得游戏加速选高质量）", type: "toggle" },
       { key: "加快部分游戏启动速度", type: "toggle" },

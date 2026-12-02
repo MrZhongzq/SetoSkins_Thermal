@@ -363,6 +363,8 @@ elif test "$(show_value '关闭logd')" == "false"; then
 	rm -rf $MODDIR/vendor/bin/cnss_diag
 	rm -rf $MODDIR/vendor/bin/log
 	rm -rf $MODDIR/Seto_log.sh
+	# 已在运行的 Seto_log.sh 会每 5 分钟杀一次 logd, 删文件不够, 要把进程也停掉
+	pkill -f Seto_log.sh 2>/dev/null
 	[ -f $ROOTDIR/system.prop ] && sed -i '/log/d' $ROOTDIR/system.prop
 fi
 

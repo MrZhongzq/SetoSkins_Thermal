@@ -16,7 +16,7 @@ seto_config_alias() {
 
 # <旧文件> <新模板> <输出>
 # 以新模板为骨架 (注释、顺序、空行原样保留), 模板里每个 key= 行的值换成旧文件里
-# 同名键或旧别名键的值 (第一个 = 之后的全部内容); 新键名优先于别名。
+# 同名键或旧别名键的值 (第一个 = 之后的全部内容); 新键名优先于别名, 新键名为空时取别名的值。
 # 旧文件里有、模板里没有的键, 每个向 stderr 输出一行 "dropped: <键>"。
 seto_migrate_config() {
 	local old=$1 tpl=$2 out=$3 mapped
@@ -33,8 +33,11 @@ seto_migrate_config() {
 		NR == FNR {
 			if ($0 == "") next
 			k = $1; v = substr($0, length($1) + length($2) + 3)
-			# 新键名优先: 已有非别名值时不被别名覆盖; 别名值可被新键名覆盖
-			if (!(k in val) || (isalias[k] == 1 && $2 == 0)) { val[k] = v; isalias[k] = $2 }
+			# 新键名优先, 但空值不算: Z2.5 的 WebUI 会在末尾留一行空的新键名,
+			# 而二进制实际读的是旧键名 (如 锁屏限制电流), 不能用空值盖掉它
+			if (!(k in val)) { val[k] = v; isalias[k] = $2 }
+			else if (isalias[k] == 1 && $2 == 0 && v != "") { val[k] = v; isalias[k] = 0 }
+			else if (isalias[k] == 0 && $2 == 1 && val[k] == "" && v != "") { val[k] = v; isalias[k] = 1 }
 			next
 		}
 		{

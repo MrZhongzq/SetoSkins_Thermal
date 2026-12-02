@@ -62,6 +62,10 @@ function validateConfig(config, bypass) {
   if (on(config, "跳电修复模式") && on(config, "温控空文件挂载")) {
     issues.push({ level: "warn", code: "jump_fix_with_empty_mount", keys: ["跳电修复模式", "温控空文件挂载"] });
   }
+  // 跳电修复在脚本最后把所有档位统一换成跳电修复配置, 会盖掉还原类选项恢复出来的原厂档位
+  if (on(config, "跳电修复模式") && restoreOn.length) {
+    issues.push({ level: "warn", code: "jump_fix_overrides_restore", keys: ["跳电修复模式", ...restoreOn] });
+  }
   return issues;
 }
 
