@@ -3,6 +3,8 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -70,6 +72,46 @@ func TestWriteDescriptionAtomicAndSkipUnchanged(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(q); string(b) != "id=a\n" {
 		t.Fatalf("file modified: %q", b)
+	}
+}
+
+// 两个实例同时写 (开机 seto_launch_bins 与 WebUI 热重载重叠): module.prop 不能被写空或写成半截,
+// 也不能留下临时文件。旧实现用固定的 tmp 文件名, 一方 O_TRUNC 会截断另一方正要 rename 的文件。
+func TestWriteDescriptionConcurrentWritersNeverCorrupt(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "module.prop")
+	base := "id=SetoSkins\nname=Seto\ndescription=init\nversion=Z3.1\n"
+	os.WriteFile(p, []byte(base), 0644)
+
+	descs := []string{strings.Repeat("A", 4000), strings.Repeat("B", 4000)}
+	var wg sync.WaitGroup
+	for w := 0; w < 8; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			for i := 0; i < 200; i++ {
+				WriteDescription(p, descs[(w+i)%2])
+			}
+		}(w)
+	}
+	wg.Wait()
+
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(b)
+	okA := got == strings.Replace(base, "init", descs[0], 1)
+	okB := got == strings.Replace(base, "init", descs[1], 1)
+	if !okA && !okB {
+		t.Fatalf("module.prop corrupted: len=%d head=%q", len(got), got[:min(len(got), 60)])
+	}
+	if ents, _ := os.ReadDir(dir); len(ents) != 1 {
+		names := []string{}
+		for _, e := range ents {
+			names = append(names, e.Name())
+		}
+		t.Fatalf("leftover files: %v", names)
 	}
 }
 
