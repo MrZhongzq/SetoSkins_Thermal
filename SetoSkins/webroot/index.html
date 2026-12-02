@@ -271,6 +271,22 @@ body {
   margin-left: 6px;
   vertical-align: middle;
 }
+.tabs { display: flex; gap: 8px; padding: 0 16px 8px; }
+.tab {
+  flex: 1; padding: 8px 0; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--on-surface-dim); font-size: 14px; cursor: pointer;
+}
+.tab.active { color: var(--on-surface); border-color: var(--primary); }
+#sideContainer.hidden, #configContainer.hidden { display: none; }
+.pc-row { display: flex; gap: 8px; align-items: center; padding: 6px 16px; }
+.pc-row .number-input { flex: 1; min-width: 0; width: auto; }
+.pc-row .number-input.pkg { flex: 2; text-align: left; }
+.pc-row .number-input.bad { border-color: var(--error); }
+.pc-del { background: none; border: none; color: var(--error); font-size: 18px; padding: 0 4px; cursor: pointer; }
+.pc-add { margin: 6px 16px 12px; background: none; border: 1px dashed var(--border); color: var(--on-surface-dim);
+  border-radius: 8px; padding: 6px; width: calc(100% - 32px); cursor: pointer; }
+.side-desc { color: var(--on-surface-dim); font-size: 12px; padding: 0 16px 8px; line-height: 1.5; }
+.side-textarea { margin: 0 16px 12px; width: calc(100% - 32px); }
 .dialog-overlay {
   position: fixed; inset: 0; z-index: 300;
   background: rgba(0, 0, 0, 0.6);
@@ -323,7 +339,13 @@ body {
   <div class="status-item"><div class="label" data-i18n="status.state">State</div><div class="value" id="st-status">--</div></div>
 </div>
 
+<div class="tabs">
+  <button class="tab active" id="tabConfig" data-i18n="tab.config" onclick="showTab('config')">Config</button>
+  <button class="tab" id="tabSide" data-i18n="tab.side" onclick="showTab('side')">More</button>
+</div>
+
 <div id="configContainer"></div>
+<div id="sideContainer" class="hidden"></div>
 
 <div class="save-bar">
   <button class="btn btn-secondary" onclick="loadConfig()" data-i18n="btn.reload">Reload</button>
@@ -332,6 +354,7 @@ body {
 
 <script src="js/config.js"></script>
 <script src="js/schema.js"></script>
+<script src="js/sidefiles.js"></script>
 <script>
 // ==================== i18n ====================
 const LANGS = {
@@ -348,6 +371,33 @@ const LANGS = {
     "msg.save_fail": "Failed to save config",
     "msg.loading": "Loading...",
     "msg.no_config": "Config file not found",
+    "tab.config": "Config",
+    "tab.side": "More settings",
+    "side.bypass": "Bypass Charging",
+    "side.bypass.desc": "旁路充电配置.prop",
+    "side.bypass_list": "Bypass Charging Apps",
+    "side.bypass_list.desc": "One package name per line.",
+    "side.app_current": "Per-App Current Limit",
+    "side.app_current.desc": "Package name and current (uA). Takes effect when Per-App Charging is on.",
+    "side.no_thermal": "No-Thermal App List",
+    "side.no_thermal.desc": "One package name per line. Takes effect when Per-App No Thermal is on.",
+    "side.add_row": "+ Add app",
+    "side.bad_pkg": "Invalid package name",
+    "side.bad_current": "Current must be a positive integer",
+    "side.fix_errors": "Fix the highlighted rows first",
+    "bypass.全局旁路": "Global Bypass",
+    "bypass.全局到达温度": "Global Start Temp (°C)",
+    "bypass.全局到达温度.tip": "Decimals allowed",
+    "bypass.全局恢复温度": "Global Resume Temp (°C)",
+    "bypass.全局恢复温度.tip": "Decimals allowed",
+    "bypass.分应用旁路": "Per-App Bypass",
+    "bypass.应用到达温度": "App Start Temp (°C)",
+    "bypass.应用到达温度.tip": "Integer only",
+    "bypass.应用恢复温度": "App Resume Temp (°C)",
+    "bypass.应用恢复温度.tip": "Integer only",
+    "bypass.最大电流数": "Max Current (uA)",
+    "bypass.最大电流数.tip": "22A = 22000000",
+    "bypass.电量达到以下时关闭旁路充电": "Stop Bypass Below (%)",
     "cfg.还原均衡模式温控": "Restore Balanced Thermal",
     "cfg.还原均衡模式温控.desc": "Restore only the system's original balanced mode thermal config.",
     "cfg.系统均衡式性能温控": "System Balanced → Performance Thermal",
@@ -469,6 +519,33 @@ const LANGS = {
     "msg.save_fail": "保存配置失败",
     "msg.loading": "加载中...",
     "msg.no_config": "未找到配置文件",
+    "tab.config": "主要配置",
+    "tab.side": "附属配置",
+    "side.bypass": "旁路充电",
+    "side.bypass.desc": "旁路充电配置.prop。分应用旁路不开时使用全局旁路配置。",
+    "side.bypass_list": "旁路充电名单",
+    "side.bypass_list.desc": "每行一个包名。",
+    "side.app_current": "分应用调速",
+    "side.app_current.desc": "包名 + 限制电流 (uA)。需在主要配置里开启「分应用调速」。",
+    "side.no_thermal": "无温控应用名单",
+    "side.no_thermal.desc": "每行一个包名。需在主要配置里开启「指定应用无温控」。",
+    "side.add_row": "+ 添加应用",
+    "side.bad_pkg": "包名格式不正确",
+    "side.bad_current": "电流必须是正整数",
+    "side.fix_errors": "请先修正标红的行",
+    "bypass.全局旁路": "全局旁路",
+    "bypass.全局到达温度": "全局到达温度 (°C)",
+    "bypass.全局到达温度.tip": "可填小数",
+    "bypass.全局恢复温度": "全局恢复温度 (°C)",
+    "bypass.全局恢复温度.tip": "可填小数",
+    "bypass.分应用旁路": "分应用旁路",
+    "bypass.应用到达温度": "应用到达温度 (°C)",
+    "bypass.应用到达温度.tip": "只能填整数",
+    "bypass.应用恢复温度": "应用恢复温度 (°C)",
+    "bypass.应用恢复温度.tip": "只能填整数",
+    "bypass.最大电流数": "最大电流数 (uA)",
+    "bypass.最大电流数.tip": "22A＝22000000",
+    "bypass.电量达到以下时关闭旁路充电": "电量低于此值时关闭旁路 (%)",
     "cfg.还原均衡模式温控": "还原均衡模式温控",
     "cfg.还原均衡模式温控.desc": "仅还原系统原有的均衡模式温控。",
     "cfg.系统均衡式性能温控": "系统均衡式性能温控",
@@ -591,6 +668,16 @@ const LANGS = {
     "msg.save_fail": "儲存設定失敗",
     "msg.loading": "載入中...",
     "msg.no_config": "未找到設定檔",
+    "tab.config": "主要設定",
+    "tab.side": "附屬設定",
+    "side.bypass": "旁路充電",
+    "side.bypass_list": "旁路充電名單",
+    "side.app_current": "分應用調速",
+    "side.no_thermal": "無溫控應用名單",
+    "side.add_row": "+ 新增應用",
+    "side.bad_pkg": "套件名稱格式不正確",
+    "side.bad_current": "電流必須是正整數",
+    "side.fix_errors": "請先修正標紅的列",
     "cfg.还原均衡模式温控": "還原均衡模式溫控",
     "cfg.系统均衡式性能温控": "系統均衡式性能溫控",
     "cfg.游戏均衡式性能温控": "遊戲均衡式性能溫控",
@@ -647,6 +734,16 @@ const LANGS = {
     "msg.save_fail": "設定の保存に失敗しました",
     "msg.loading": "読み込み中...",
     "msg.no_config": "設定ファイルが見つかりません",
+    "tab.config": "メイン設定",
+    "tab.side": "その他の設定",
+    "side.bypass": "バイパス充電",
+    "side.bypass_list": "バイパス充電アプリ",
+    "side.app_current": "アプリ別電流制限",
+    "side.no_thermal": "サーマル無効アプリ",
+    "side.add_row": "+ アプリを追加",
+    "side.bad_pkg": "パッケージ名が不正です",
+    "side.bad_current": "電流は正の整数で入力してください",
+    "side.fix_errors": "赤い行を修正してください",
     "cfg.还原均衡模式温控": "バランスモードのサーマルを復元",
     "cfg.系统均衡式性能温控": "システム: バランス→パフォーマンス用サーマル",
     "cfg.游戏均衡式性能温控": "ゲーム: バランス→パフォーマンス用サーマル",
@@ -909,8 +1006,6 @@ const LANGS = {
 let currentLang = "en";
 let configData = {};
 let configText = "";
-let bypassData = {};
-let appListData = "";
 let modDir = "";
 
 function t(key) {
@@ -925,6 +1020,7 @@ function switchLang(lang) {
     el.textContent = t(el.dataset.i18n);
   });
   renderConfig();
+  renderSide();
 }
 
 function detectLang() {
@@ -1109,28 +1205,195 @@ function createConfigItem(item, isSub) {
       configData[item.key] = this.value;
     });
     div.appendChild(select);
-  } else if (item.type === "textarea") {
-    const listDescText = t("cfg." + item.key + ".list.desc");
-    if (listDescText !== "cfg." + item.key + ".list.desc" && listDescText) {
-      const listDesc = document.createElement("div");
-      listDesc.className = "desc";
-      listDesc.style.padding = "12px 16px 0";
-      listDesc.textContent = listDescText;
-      div.appendChild(listDesc);
-    }
-
-const textarea = document.createElement("textarea");
-textarea.className = "app-list-textarea";
-textarea.id = "cfg_" + item.key;
-textarea.value = appListData;
-textarea.placeholder = "com.example.app";
-textarea.addEventListener("input", function() {
-  appListData = this.value;
-});
-div.appendChild(textarea);
   }
 
   return div;
+}
+
+
+// ==================== Side Files (附属配置) ====================
+// sideState[id] = { spec, text, dirty, values | list | rows }
+let sideState = {};
+
+function showTab(which) {
+  document.getElementById("configContainer").classList.toggle("hidden", which !== "config");
+  document.getElementById("sideContainer").classList.toggle("hidden", which !== "side");
+  document.getElementById("tabConfig").classList.toggle("active", which === "config");
+  document.getElementById("tabSide").classList.toggle("active", which === "side");
+}
+
+async function loadSideFiles() {
+  sideState = {};
+  for (const spec of SIDE_FILES) {
+    const text = await loadSideFile(execCmd, modDir, spec);
+    const st = { spec, text, dirty: false };
+    if (spec.kind === "kv") st.values = parseConfig(text);
+    else if (spec.kind === "pkglist") st.list = parsePkgList(text);
+    else st.rows = parsePkgCurrent(text);
+    sideState[spec.id] = st;
+  }
+}
+
+function sideContent(st) {
+  if (st.spec.kind === "kv") return applyConfigValues(st.text, st.values);
+  if (st.spec.kind === "pkglist") return serializePkgList(st.list);
+  return serializePkgCurrent(st.rows);
+}
+
+// 分应用调速有错时标红并返回 false
+function checkSideFiles() {
+  let ok = true;
+  for (const st of Object.values(sideState)) {
+    if (st.spec.kind !== "pkgcurrent") continue;
+    const issues = validatePkgCurrent(st.rows);
+    document.querySelectorAll('[data-side="' + st.spec.id + '"] .number-input').forEach((el) => el.classList.remove("bad"));
+    for (const it of issues) {
+      const cls = it.code === "bad_pkg" ? ".pkg" : ".cur";
+      const el = document.querySelector('[data-side="' + st.spec.id + '"][data-row="' + it.row + '"] ' + cls);
+      if (el) el.classList.add("bad");
+    }
+    if (issues.length) ok = false;
+  }
+  return ok;
+}
+
+// 改动过的附属文件写到模块根, 并同步一份到持久化目录 (升级时用于保留配置)
+async function saveSideFiles() {
+  for (const st of Object.values(sideState)) {
+    if (!st.dirty) continue;
+    const content = sideContent(st);
+    const b64 = btoa(unescape(encodeURIComponent(content)));
+    const r = await execCmd('echo "' + b64 + '" | base64 -d > "' + modDir + "/" + st.spec.path + '" && ' +
+      'mkdir -p /data/adb/SetoSkins && echo "' + b64 + '" | base64 -d > "/data/adb/SetoSkins/' + st.spec.path + '"');
+    if (r.errno !== 0) return false;
+    st.text = content;
+    st.dirty = false;
+  }
+  return true;
+}
+
+function sideSection(spec) {
+  const sec = document.createElement("div");
+  sec.className = "section";
+  const title = document.createElement("div");
+  title.className = "section-title";
+  title.textContent = t("side." + spec.id);
+  sec.appendChild(title);
+  const descKey = "side." + spec.id + ".desc";
+  if (t(descKey) !== descKey) {
+    const d = document.createElement("div");
+    d.className = "side-desc";
+    d.textContent = t(descKey);
+    sec.appendChild(d);
+  }
+  return sec;
+}
+
+function renderSideKv(sec, st) {
+  for (const f of st.spec.fields) {
+    const row = document.createElement("div");
+    row.className = "config-item";
+    const info = document.createElement("div");
+    info.className = "info";
+    const name = document.createElement("div");
+    name.className = "name";
+    name.textContent = t("bypass." + f.key);
+    info.appendChild(name);
+    const tipKey = "bypass." + f.key + ".tip";
+    if (t(tipKey) !== tipKey) {
+      const tip = document.createElement("div");
+      tip.className = "number-tip";
+      tip.textContent = t(tipKey);
+      info.appendChild(tip);
+    }
+    row.appendChild(info);
+    if (f.type === "toggle") {
+      const label = document.createElement("label");
+      label.className = "toggle";
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.id = "side_" + f.key;
+      input.checked = st.values[f.key] === "true";
+      input.addEventListener("change", function() { st.values[f.key] = this.checked ? "true" : "false"; st.dirty = true; });
+      const slider = document.createElement("span");
+      slider.className = "slider";
+      label.appendChild(input);
+      label.appendChild(slider);
+      row.appendChild(label);
+    } else {
+      const input = document.createElement("input");
+      input.type = "text";
+      input.className = "number-input";
+      input.id = "side_" + f.key;
+      input.value = st.values[f.key] || "";
+      input.addEventListener("input", function() { st.values[f.key] = this.value; st.dirty = true; });
+      row.appendChild(input);
+    }
+    sec.appendChild(row);
+  }
+}
+
+function renderSideList(sec, st) {
+  const ta = document.createElement("textarea");
+  ta.className = "app-list-textarea side-textarea";
+  ta.id = "side_" + st.spec.id;
+  ta.placeholder = "com.example.app";
+  ta.value = st.list.join("\n");
+  ta.addEventListener("input", function() { st.list = parsePkgList(this.value); st.dirty = true; });
+  sec.appendChild(ta);
+}
+
+function renderSideRows(sec, st) {
+  const body = document.createElement("div");
+  const draw = () => {
+    body.innerHTML = "";
+    st.rows.forEach((r, i) => {
+      const row = document.createElement("div");
+      row.className = "pc-row";
+      row.dataset.side = st.spec.id;
+      row.dataset.row = i;
+      const pkg = document.createElement("input");
+      pkg.className = "number-input pkg";
+      pkg.placeholder = "com.example.app";
+      pkg.value = r.pkg;
+      pkg.addEventListener("input", function() { r.pkg = this.value; st.dirty = true; });
+      const cur = document.createElement("input");
+      cur.className = "number-input cur";
+      cur.inputMode = "numeric";
+      cur.placeholder = "uA";
+      cur.value = r.current;
+      cur.addEventListener("input", function() { r.current = this.value; st.dirty = true; });
+      const del = document.createElement("button");
+      del.className = "pc-del";
+      del.textContent = "×";
+      del.addEventListener("click", () => { st.rows.splice(i, 1); st.dirty = true; draw(); });
+      row.appendChild(pkg);
+      row.appendChild(cur);
+      row.appendChild(del);
+      body.appendChild(row);
+    });
+  };
+  draw();
+  sec.appendChild(body);
+  const add = document.createElement("button");
+  add.className = "pc-add";
+  add.textContent = t("side.add_row");
+  add.addEventListener("click", () => { st.rows.push({ pkg: "", current: "" }); st.dirty = true; draw(); });
+  sec.appendChild(add);
+}
+
+function renderSide() {
+  const container = document.getElementById("sideContainer");
+  container.innerHTML = "";
+  for (const spec of SIDE_FILES) {
+    const st = sideState[spec.id];
+    if (!st) continue;
+    const sec = sideSection(spec);
+    if (spec.kind === "kv") renderSideKv(sec, st);
+    else if (spec.kind === "pkglist") renderSideList(sec, st);
+    else renderSideRows(sec, st);
+    container.appendChild(sec);
+  }
 }
 
 // ==================== Status ====================
@@ -1177,11 +1440,9 @@ async function loadConfig() {
     if (r.errno === 0 && r.stdout) {
       configText = r.stdout;
       configData = parseConfig(configText);
-      const rb = await execCmd('cat "' + modDir + '/旁路充电配置.prop" 2>/dev/null');
-      bypassData = (rb.errno === 0 && rb.stdout) ? parseConfig(rb.stdout) : {};
-      const r2 = await execCmd('cat "' + modDir + '/无温控应用.prop" 2>/dev/null');
-      appListData = (r2.errno === 0 && r2.stdout) ? r2.stdout : "";
+      await loadSideFiles();
       renderConfig();
+      renderSide();
       updateStatus();
     } else {
       showToast(t("msg.no_config"), true);
@@ -1223,11 +1484,12 @@ function confirmConflicts(issues) {
 }
 
 async function saveAndApply() {
-  const issues = validateConfig(configData, bypassData);
+  const issues = validateConfig(configData, sideState.bypass ? sideState.bypass.values : {});
   if (issues.length && !(await confirmConflicts(issues))) return;
   showLoading(true);
   try {
     // 只替换值, 保留配置文件里的说明注释和顺序
+    if (!checkSideFiles()) { showToast(t("side.fix_errors"), true); showLoading(false); return; }
     const content = applyConfigValues(configText, configData);
     // Escape for shell: use base64 to avoid escaping issues
     const b64 = btoa(unescape(encodeURIComponent(content)));
@@ -1243,10 +1505,12 @@ async function saveAndApply() {
       return;
     }
 
-    // Save app list for SetoSpecificApp
-    const b64Apps = btoa(unescape(encodeURIComponent(appListData)));
-    await execCmd('echo "' + b64Apps + '" | base64 -d > "' + modDir + '/无温控应用.prop" && ' +
-      'echo "' + b64Apps + '" | base64 -d > /data/adb/SetoSkins/无温控应用.prop');
+    // 附属配置: 只写改动过的文件 (原来每次都写应用名单, 会用空内容盖掉默认名单)
+    if (!(await saveSideFiles())) {
+      showToast(t("msg.save_fail"), true);
+      showLoading(false);
+      return;
+    }
 
     // Hot-reload: 与开机 service.sh 共用 lib/seto_launch.sh
     await execCmd('sh "' + modDir + '/lib/seto_launch.sh" restart "' + modDir + '" >/dev/null 2>&1');

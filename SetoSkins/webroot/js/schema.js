@@ -1,5 +1,5 @@
 // WebUI 配置页布局, 键名以上游 SetoSkins/配置.prop 为准 (tests/webui/validate.test.js 校验两边一致)。
-// type: toggle | number | select (options) | textarea (非配置键, 编辑附属文件)
+// type: toggle | number | select (options)。应用名单等附属文件在 SIDE_FILES 里编辑
 // reboot: true 表示热重载无法生效, 需重启 (界面显示提示角标)
 "use strict";
 
@@ -96,7 +96,6 @@ const CONFIG_LAYOUT = [
     items: [
       { key: "无温控应用", type: "toggle", children: [
         { key: "黑白名单", type: "select", options: ["黑名单", "白名单"] },
-        { key: "无温控应用列表", type: "textarea" },
       ] },
     ],
   },
@@ -112,4 +111,25 @@ const CONFIG_LAYOUT = [
   },
 ];
 
-if (typeof module !== "undefined") module.exports = { CONFIG_LAYOUT };
+// 附属配置文件: path 相对模块根 (二进制实际读取的位置); template 为模块根没有该文件时的默认内容来源。
+// kind: kv (key=value, 用 fields 渲染) | pkglist (每行一个包名) | pkgcurrent (每行 包名 电流)
+const SIDE_FILES = [
+  {
+    id: "bypass", path: "旁路充电配置.prop", template: null, kind: "kv",
+    fields: [
+      { key: "全局旁路", type: "toggle" },
+      { key: "全局到达温度", type: "number" },
+      { key: "全局恢复温度", type: "number" },
+      { key: "分应用旁路", type: "toggle" },
+      { key: "应用到达温度", type: "number" },
+      { key: "应用恢复温度", type: "number" },
+      { key: "最大电流数", type: "number" },
+      { key: "电量达到以下时关闭旁路充电", type: "number" },
+    ],
+  },
+  { id: "bypass_list", path: "旁路充电名单.prop", template: "system/cloud/旁路充电名单.prop", kind: "pkglist" },
+  { id: "app_current", path: "分应用调速.prop", template: "system/cloud/分应用调速.prop", kind: "pkgcurrent" },
+  { id: "no_thermal", path: "无温控应用.prop", template: "system/cloud/无温控应用.prop", kind: "pkglist" },
+];
+
+if (typeof module !== "undefined") module.exports = { CONFIG_LAYOUT, SIDE_FILES };

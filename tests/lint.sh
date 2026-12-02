@@ -18,5 +18,16 @@ if [ -d SetoSkins/webroot/js ]; then
 		fi
 	done
 fi
+# index.html 的内联脚本
+if [ -f SetoSkins/webroot/index.html ]; then
+	mkdir -p out
+	node -e '
+		const html = require("fs").readFileSync("SetoSkins/webroot/index.html", "utf8");
+		const blocks = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+		require("fs").writeFileSync("out/inline.js", blocks.join("\n;\n"));
+	' && if ! out=$(node --check out/inline.js 2>&1); then
+		echo "FAIL js  SetoSkins/webroot/index.html (inline)"; echo "$out" | sed 's/^/    /'; fail=1
+	fi
+fi
 [ "$fail" -eq 0 ] && echo "lint OK"
 exit $fail
