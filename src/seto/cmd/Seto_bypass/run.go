@@ -23,6 +23,7 @@ type Runner struct {
 	Minus     int    // current_now 符号约定, 见 sysfs.ReadMinus
 	Now       func() time.Time
 	Sleep     func(time.Duration) // 主程序里会被 stop 打断
+	Notify    func(string)        // 进入 / 退出时弹 Toast; nil 时不弹
 }
 
 func toSample(raw sysfs.ChargerRaw, minus int) Sample {
@@ -33,7 +34,8 @@ func toSample(raw sysfs.ChargerRaw, minus int) Sample {
 }
 
 func (r *Runner) logf(s string) {
-	AppendLog(r.LogPath, r.Now().Format("2006-01-02 15:04:05")+" "+s)
+	// 静态编译的 Go 在安卓上读不到系统时区, 统一记 UTC 并标明, 免得看日志时误会
+	AppendLog(r.LogPath, r.Now().UTC().Format("2006-01-02 15:04:05")+"Z "+s)
 }
 
 // Run: 先恢复上次残留, 功能不可用就返回; 否则常驻, stop 关闭时若在旁路中先恢复再返回。
@@ -51,7 +53,7 @@ func (r *Runner) Run(stop <-chan struct{}) error {
 		select {
 		case <-stop:
 			if ctrl.Active() {
-				r.apply(ctrl.Exit("stop"), Sample{}, &mode)
+				r.apply(ctrl.Exit("stop"), Sample{}, cfg, &mode)
 			}
 			return nil
 		default:
@@ -62,7 +64,7 @@ func (r *Runner) Run(stop <-chan struct{}) error {
 			ctrl.SetConfig(cfg)
 		}
 		s := toSample(r.Sys.ReadCharger(), r.Minus)
-		r.apply(ctrl.Step(s), s, &mode)
+		r.apply(ctrl.Step(s), s, cfg, &mode)
 		if !ctrl.Active() && (!cfg.Enabled || cfg.LegacyOn) {
 			return nil // 配置关闭: 已退出并恢复
 		}
@@ -70,7 +72,7 @@ func (r *Runner) Run(stop <-chan struct{}) error {
 	}
 }
 
-func (r *Runner) apply(a Action, s Sample, mode *os.FileMode) {
+func (r *Runner) apply(a Action, s Sample, cfg Config, mode *os.FileMode) {
 	if a.Enter {
 		fcc0 := r.Sys.ReadInt(fccNode)
 		if m, err := r.Sys.Mode(fccNode); err == nil {
@@ -90,6 +92,9 @@ func (r *Runner) apply(a Action, s Sample, mode *os.FileMode) {
 		r.Sys.Chmod(fccNode, *mode)
 		os.Remove(r.StatePath)
 		os.Remove(r.FlagPath)
+	}
+	if text := toastText(a, s, cfg); text != "" && r.Notify != nil {
+		r.Notify(text)
 	}
 	if a.Reason != "" {
 		r.logf(fmt.Sprintf("%s fcc=%d batt=%dmA cp=%dmA temp=%d.%d soc=%d ccl=%d type=%s",

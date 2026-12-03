@@ -25,6 +25,26 @@ func moduleRoot() string {
 func main() {
 	runtime.GOMAXPROCS(1)
 	root := moduleRoot()
+	// 模块里的 dex 在 /data/adb 下, system 用户读不到; 复制到 /dev 再用。没有 dex 时不弹 Toast
+	dex := stagedDex
+	if !stageDex(filepath.Join(root, "lib", "seto_toast.dex"), dex) {
+		dex = filepath.Join(root, "lib", "seto_toast.dex")
+	}
+	// 自检: Seto_bypass --toast "文字" 走与正式运行相同的路径弹一条 Toast, 用于排查「为什么不弹」
+	if len(os.Args) == 3 && os.Args[1] == "--toast" {
+		cmd := toastCommand(dex, os.Args[2])
+		if cmd == nil {
+			os.Stderr.WriteString("seto_toast.dex 不存在: " + dex + "\n")
+			os.Exit(1)
+		}
+		out, err := cmd.CombinedOutput()
+		os.Stdout.Write(out)
+		if err != nil {
+			os.Stderr.WriteString(err.Error() + "\n")
+			os.Exit(1)
+		}
+		return
+	}
 	stop := make(chan struct{})
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
@@ -41,6 +61,11 @@ func main() {
 		CfgPath:   filepath.Join(root, "旁路充电配置.prop"),
 		Minus:     sysfs.ReadMinus(filepath.Join(root, "system", "minus")),
 		Now:       time.Now,
+		Notify: func(text string) { // 不等 Toast 进程结束, 不阻塞控制循环
+			if cmd := toastCommand(dex, text); cmd != nil && cmd.Start() == nil {
+				go cmd.Wait()
+			}
+		},
 		Sleep: func(d time.Duration) { // stop 时立刻醒来, 好在被 kill 前完成恢复
 			select {
 			case <-stop:

@@ -101,6 +101,22 @@ func TestStepNoEnterWhenCapBelowFloor(t *testing.T) {
 	if a.Reason == "" {
 		t.Fatal("should report why it did not enter")
 	}
+	// 只提示一次: 本次插电期间不再反复判定 (否则每 30 秒一条日志 / 一个 Toast)
+	for i := 0; i < 9; i++ {
+		if x := c.Step(s); x.Reason != "" || x.Enter {
+			t.Fatalf("repeated after the first report: %+v", x)
+		}
+	}
+	off := s
+	off.Online = false
+	c.Step(off)
+	var again Action
+	for i := 0; i < 3; i++ {
+		again = c.Step(s)
+	}
+	if again.Reason == "" {
+		t.Fatal("re-plug should allow one new report")
+	}
 }
 
 func TestStepDeadbandAndSteps(t *testing.T) {

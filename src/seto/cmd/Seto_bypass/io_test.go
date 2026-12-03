@@ -15,6 +15,8 @@ type fakeDevice struct {
 	t    *testing.T
 	root string
 	dir  string // 状态文件 / 标志 / 日志 / 配置所在目录
+
+	notify func(string) // 为 nil 时不弹
 }
 
 func newFake(t *testing.T) *fakeDevice {
@@ -58,7 +60,7 @@ func (f *fakeDevice) run(hooks map[int]func(), last int) {
 	n := 0
 	r := &Runner{
 		Sys: f.sys(), StatePath: f.state(), FlagPath: f.flag(), LogPath: f.log(), CfgPath: f.cfg(),
-		Minus: -1, Now: time.Now,
+		Minus: -1, Now: time.Now, Notify: f.notify,
 		Sleep: func(time.Duration) {
 			n++
 			if h := hooks[n]; h != nil {

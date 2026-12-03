@@ -3,6 +3,7 @@
 用法: python tests/build_local.py <version> <versionCode>
 输出: out/SetoSkins_Thermal_<version>.zip, 并打印其路径
 需要本机有 Go: 打包前编译 src/seto/cmd/* -> 包内 system/<程序名>
+有 Android SDK + javac 时另编译 src/toast -> 包内 lib/seto_toast.dex (没有则跳过, 只是不弹 Toast)
 """
 import os
 import shutil
@@ -20,7 +21,7 @@ GO_SRC = ROOT / "src" / "seto"
 GO_CMDS = ("Seto_desc", "Seto_bypass")
 EXCLUDE_TOP = {"工口本"}
 # 仓库里可能残留的编译产物, 打包时一律用现编译的
-EXCLUDE_REL = {f"system/{c}" for c in GO_CMDS}
+EXCLUDE_REL = {f"system/{c}" for c in GO_CMDS} | {"lib/seto_toast.dex"}
 # 文本文件统一 LF (promote.yml 也对 .sh 做了 sed 's/\r$//')
 LF_SUFFIXES = {".sh", ".prop", ".conf", ".rc", ".xml"}
 LF_NAMES = {"update-binary", "updater-script"}
@@ -39,6 +40,52 @@ def build_go(cmd: str, out_file: Path) -> bool:
     if r.returncode != 0:
         print(f"error: 编译 {cmd} 失败", file=sys.stderr)
         return False
+    return True
+
+
+TOAST_SRC = ROOT / "src" / "toast"
+TOAST_REL = "lib/seto_toast.dex"
+
+
+def _sdk() -> Path | None:
+    for env in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
+        if os.environ.get(env):
+            return Path(os.environ[env])
+    local = Path(os.environ.get("LOCALAPPDATA", "")) / "Android" / "Sdk"
+    return local if local.is_dir() else None
+
+
+def _latest(d: Path, pattern: str, need: str) -> Path | None:
+    cands = [p for p in d.glob(pattern) if (p / need).exists()] if d.is_dir() else []
+    return max(cands, key=lambda p: [int(x) if x.isdigit() else 0 for x in p.name.replace("android-", "").split(".")], default=None)
+
+
+def build_toast(out_dex: Path) -> bool:
+    """编译 src/toast -> seto_toast.dex。没有 Android SDK / javac 时跳过 (返回 False, 只打警告):
+    此时模块照常工作, Seto_bypass 只是不弹 Toast。"""
+    sdk, javac = _sdk(), shutil.which("javac")
+    platform = _latest(sdk / "platforms", "android-*", "android.jar") if sdk else None
+    tools = _latest(sdk / "build-tools", "*", "d8.bat" if os.name == "nt" else "d8") if sdk else None
+    if not (sdk and javac and platform and tools):
+        print("warning: 没有 Android SDK / javac, 跳过 seto_toast.dex (闭环旁路不会弹 Toast)", file=sys.stderr)
+        return False
+    jar = platform / "android.jar"
+    with tempfile.TemporaryDirectory() as tmp:
+        classes = Path(tmp) / "classes"
+        classes.mkdir()
+        srcs = [str(p) for p in TOAST_SRC.rglob("*.java")]
+        r = subprocess.run([javac, "-encoding", "UTF-8", "--release", "8", "-nowarn", "-cp", str(jar), "-d", str(classes), *srcs],
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            print("error: 编译 Toast.java 失败\n" + r.stderr, file=sys.stderr)
+            return False
+        d8 = tools / ("d8.bat" if os.name == "nt" else "d8")
+        r = subprocess.run([str(d8), "--min-api", "26", "--lib", str(jar), "--output", tmp,
+                            *[str(p) for p in classes.rglob("*.class")]], capture_output=True, text=True, shell=(os.name == "nt"))
+        if r.returncode != 0:
+            print("error: d8 失败\n" + r.stderr, file=sys.stderr)
+            return False
+        shutil.copy(Path(tmp) / "classes.dex", out_dex)
     return True
 
 
@@ -63,6 +110,8 @@ def main() -> int:
             bins[cmd] = Path(tmp) / cmd
             if not build_go(cmd, bins[cmd]):
                 return 1
+        toast = Path(tmp) / "seto_toast.dex"
+        has_toast = build_toast(toast)
         zip_path = OUT / f"SetoSkins_Thermal_{version}.zip"
         with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
             for path in sorted(SRC.rglob("*")):
@@ -78,6 +127,8 @@ def main() -> int:
                 add(zf, rel.as_posix(), data)
             for cmd, path in bins.items():
                 add(zf, f"system/{cmd}", path.read_bytes())
+            if has_toast:
+                add(zf, TOAST_REL, toast.read_bytes())
     print(zip_path)
     return 0
 

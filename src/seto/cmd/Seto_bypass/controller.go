@@ -112,6 +112,8 @@ func (c *Controller) stepIdle(s Sample) Action {
 	}
 	c.eligibleRun = 0
 	if s.FCC < floorUA {
+		// 本次插电不再反复判定, 否则每 30 秒一条日志 / 一个 Toast
+		c.blocked = true
 		return Action{Reason: "cap_below_floor_on_enter"}
 	}
 	c.active = true

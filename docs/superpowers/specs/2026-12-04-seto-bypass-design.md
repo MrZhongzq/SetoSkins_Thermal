@@ -141,6 +141,18 @@
 - 日志：`<模块根>/bypass.log`，只记事件（进入、退出及原因、下限抬高、外部改写），超过 256KB 时截断成最后 64KB
 - 状态：旁路中把 `1` 写到 `/dev/seto_bypass`（tmpfs，重启即消失），退出时删除。`Seto_desc` 的简介规则表里，在第 1 行「未插电」之后、第 2 行「已充满」之前插入一行（**我的决定**：旁路时电池电流接近 0，放在后面会先被「未在充电」命中）：插电且 `/dev/seto_bypass` 为 `1` 时显示 `[ 🔁闭环旁路中 电量58% 温度46℃ 电池电流120mA ] Seto Thermal`（电流取绝对值）
 
+### 进入 / 退出提示（Toast，用户在实施中追加）
+
+打游戏时看不到模块简介，所以进入、退出旁路时弹一条 Toast。HyperOS 会静默丢弃来自 Shell 的通知，振动在本机也无感，因此用 Toast：
+
+- `src/toast/seto/Toast.java` 编译成 `lib/seto_toast.dex`（构建时需要 Android SDK + javac；没有就跳过，只是不弹）
+- `Seto_bypass` 只在进入、退出的那一刻启动一次：`app_process /system/bin seto.Toast "<文字>"`，弹完约 5 秒后它自己退出；Go 不等待它，也不阻塞控制循环
+- 必须以 **system（uid 1000）** 运行：通知服务登记 Toast 时会校验调用方与包名（系统上下文为 `android`）是否一致，root 会被拒。由 root 的 `Seto_bypass` 用 `SysProcAttr.Credential` 切换身份，不经过 su，不会触发 Magisk 的授权提示
+- dex 必须放在 system 用户能读的位置：模块目录在 `/data/adb` 下（700 root），所以启动时复制到 `/dev/seto_toast.dex`（tmpfs，0644）；子进程工作目录设为 `/`
+- 文案：进入「🔁 已进入闭环旁路 · 电池 46.2℃」；退出带原因（降温、拔线、不是电荷泵直充、电量过低、Scene 旁路、电荷泵断开、温控上限过低、功能关闭）。**热重载导致的退出不弹**，否则 WebUI 每次保存都会先弹「退出」、30 秒后又弹「进入」
+- 「进入时上限低于 1.6A」改为本次插电只提示一次，不再每 30 秒重复判定
+- 自检：`Seto_bypass --toast "文字"` 走同一路径弹一条，用于排查
+
 ### 与其它组件的关系
 
 - **`lib/seto_launch.sh`**：`seto_conflict_count` 的旁路键加上 `闭环旁路`；`SETO_CONFLICT_BINS` 加上 `Seto_bypass`。调速类开关和旁路开关同开两个及以上时，所有充电控制程序（包括本程序）都不启动，与上游规则一致；`seto_stop_all` 会停止它
