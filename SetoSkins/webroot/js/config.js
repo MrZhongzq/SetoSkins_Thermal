@@ -38,10 +38,20 @@ function applyConfigValues(originalText, values) {
 
 // 模块会静默忽略的开关组合, 规则照抄 Seto_fuckthermal.sh 与 lib/seto_launch.sh。
 // config: 配置.prop 解析结果; bypass: 旁路充电配置.prop 解析结果
-// 返回 [{ level: "error"|"warn", code, keys }]
+// 返回 [{ level: "block"|"error"|"warn", code, keys }]; block 级别不允许「仍然保存」
 const THERMAL_RESTORE_KEYS = ["还原性能模式温控", "还原均衡模式温控", "游戏均衡式性能温控", "系统均衡式性能温控"];
 const CHARGE_KEYS = ["修改最大电流数", "充电调速", "自定义阶梯模式", "亮息屏调速", "当电流低于阈值执行停充", "分应用调速", "无温控应用"];
-const BYPASS_KEYS = ["全局旁路", "分应用旁路"];
+const BYPASS_KEYS = ["全局旁路", "分应用旁路", "闭环旁路"];
+// 闭环旁路 (Seto_bypass) 与原有旁路 (SetoCharge 执行) 互斥
+const LEGACY_BYPASS_KEYS = ["全局旁路", "分应用旁路"];
+
+// 互斥的另一侧开着时, 应禁用的开关键名
+function bypassLocks(bypass) {
+  const on = (k) => (bypass || {})[k] === "true";
+  if (on("闭环旁路")) return [...LEGACY_BYPASS_KEYS];
+  if (LEGACY_BYPASS_KEYS.some(on)) return ["闭环旁路"];
+  return [];
+}
 
 function validateConfig(config, bypass) {
   const on = (obj, k) => (obj || {})[k] === "true";
@@ -54,6 +64,11 @@ function validateConfig(config, bypass) {
     const allowedPair = restoreOn.length === 2 && on(config, "游戏均衡式性能温控") &&
       (on(config, "还原性能模式温控") || on(config, "还原均衡模式温控"));
     if (!allowedPair) issues.push({ level: "error", code: "thermal_restore_multi", keys: restoreOn });
+  }
+
+  const legacyOn = LEGACY_BYPASS_KEYS.filter((k) => on(bypass, k));
+  if (on(bypass, "闭环旁路") && legacyOn.length) {
+    issues.push({ level: "block", code: "bypass_mode_conflict", keys: ["闭环旁路", ...legacyOn] });
   }
 
   const chargeOn = [...CHARGE_KEYS.filter((k) => on(config, k)), ...BYPASS_KEYS.filter((k) => on(bypass, k))];
@@ -69,4 +84,4 @@ function validateConfig(config, bypass) {
   return issues;
 }
 
-if (typeof module !== "undefined") module.exports = { parseConfig, applyConfigValues, validateConfig };
+if (typeof module !== "undefined") module.exports = { parseConfig, applyConfigValues, validateConfig, bypassLocks };

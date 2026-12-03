@@ -125,6 +125,10 @@ const SIDE_FILES = [
       { key: "应用恢复温度", type: "number" },
       { key: "最大电流数", type: "number" },
       { key: "电量达到以下时关闭旁路充电", type: "number" },
+      // 闭环旁路 (Seto_bypass): 与上面的 全局旁路 / 分应用旁路 互斥, 见 bypassLocks
+      { key: "闭环旁路", type: "toggle" },
+      { key: "闭环旁路温度", type: "number" },
+      { key: "闭环旁路最低电量", type: "number" },
     ],
   },
   { id: "bypass_list", path: "旁路充电名单.prop", template: "system/cloud/旁路充电名单.prop", kind: "pkglist" },

@@ -305,6 +305,7 @@ body {
   font-size: 13px; line-height: 1.5; background: var(--surface2); border-radius: 4px;
 }
 .conflict-list li.warn { border-left-color: var(--warning); }
+.config-item.locked { opacity: 0.45; }
 .conflict-keys { color: var(--on-surface-dim); font-size: 12px; margin-top: 2px; }
 .dialog-actions { display: flex; gap: 10px; }
 .dialog-actions .btn { flex: 1; }
@@ -371,6 +372,13 @@ const LANGS = {
     "msg.save_fail": "Failed to save config",
     "msg.loading": "Loading...",
     "msg.no_config": "Config file not found",
+    "bypass.闭环旁路": "Closed-loop Bypass",
+    "bypass.闭环旁路.tip": "Power the phone straight from the charger above the set battery temperature (charge-pump fast charging only). Cannot be on together with Global / Per-App Bypass.",
+    "bypass.闭环旁路温度": "Closed-loop Bypass Start Temp (°C)",
+    "bypass.闭环旁路温度.tip": "Leaves bypass 1°C below this. Decimals allowed",
+    "bypass.闭环旁路最低电量": "Closed-loop Bypass Min Battery (%)",
+    "conflict.bypass_mode_conflict": "Closed-loop Bypass cannot be on together with Global / Per-App Bypass. Turn one of them off.",
+    "side.bypass_scene_hint": "Turn off the bypass feature in Scene or similar tools",
     "tab.config": "Config",
     "tab.side": "More settings",
     "side.bypass": "Bypass Charging",
@@ -520,6 +528,13 @@ const LANGS = {
     "msg.save_fail": "保存配置失败",
     "msg.loading": "加载中...",
     "msg.no_config": "未找到配置文件",
+    "bypass.闭环旁路": "闭环旁路",
+    "bypass.闭环旁路.tip": "电池温度达到设定值时让充电器直接给手机供电，电池不进不出（仅电荷泵直充）。不能和全局旁路、分应用旁路同时开启",
+    "bypass.闭环旁路温度": "闭环旁路进入温度 (°C)",
+    "bypass.闭环旁路温度.tip": "低于此温度 1°C 时退出，可填小数",
+    "bypass.闭环旁路最低电量": "闭环旁路最低电量 (%)",
+    "conflict.bypass_mode_conflict": "闭环旁路不能和全局旁路、分应用旁路同时开启，请关闭其中一边。",
+    "side.bypass_scene_hint": "请在 Scene 等工具里关闭旁路功能",
     "tab.config": "主要配置",
     "tab.side": "附属配置",
     "side.bypass": "旁路充电",
@@ -670,6 +685,12 @@ const LANGS = {
     "msg.save_fail": "儲存設定失敗",
     "msg.loading": "載入中...",
     "msg.no_config": "未找到設定檔",
+    "bypass.闭环旁路": "閉環旁路",
+    "bypass.闭环旁路.tip": "電池溫度達到設定值時讓充電器直接為手機供電，電池不進不出（僅電荷泵直充）。不能和全域旁路、分應用旁路同時開啟",
+    "bypass.闭环旁路温度": "閉環旁路進入溫度 (°C)",
+    "bypass.闭环旁路最低电量": "閉環旁路最低電量 (%)",
+    "conflict.bypass_mode_conflict": "閉環旁路不能和全域旁路、分應用旁路同時開啟，請關閉其中一邊。",
+    "side.bypass_scene_hint": "請在 Scene 等工具裡關閉旁路功能",
     "tab.config": "主要設定",
     "tab.side": "附屬設定",
     "side.bypass": "旁路充電",
@@ -737,6 +758,11 @@ const LANGS = {
     "msg.save_fail": "設定の保存に失敗しました",
     "msg.loading": "読み込み中...",
     "msg.no_config": "設定ファイルが見つかりません",
+    "bypass.闭环旁路": "クローズドループ・バイパス",
+    "bypass.闭环旁路温度": "クローズドループ・バイパス開始温度 (°C)",
+    "bypass.闭环旁路最低电量": "クローズドループ・バイパス最低電量 (%)",
+    "conflict.bypass_mode_conflict": "クローズドループ・バイパスはグローバル／アプリ別バイパスと同時にオンにできません。どちらかをオフにしてください。",
+    "side.bypass_scene_hint": "Scene などのツールでバイパス機能をオフにしてください",
     "tab.config": "メイン設定",
     "tab.side": "その他の設定",
     "side.bypass": "バイパス充電",
@@ -1318,7 +1344,19 @@ function renderSideKv(sec, st) {
       input.type = "checkbox";
       input.id = "side_" + f.key;
       input.checked = st.values[f.key] === "true";
-      input.addEventListener("change", function() { st.values[f.key] = this.checked ? "true" : "false"; st.dirty = true; });
+      // 闭环旁路与原有旁路互斥: 另一侧开着时变灰不可操作
+      if (bypassLocks(st.values).includes(f.key)) {
+        input.disabled = true;
+        row.classList.add("locked");
+      }
+      input.addEventListener("change", function() {
+        st.values[f.key] = this.checked ? "true" : "false";
+        st.dirty = true;
+        if (["闭环旁路", "全局旁路", "分应用旁路"].includes(f.key)) {
+          if (f.key === "闭环旁路" && this.checked) showToast(t("side.bypass_scene_hint"), false);
+          renderSide(); // 刷新互斥状态
+        }
+      });
       const slider = document.createElement("span");
       slider.className = "slider";
       label.appendChild(input);
@@ -1470,11 +1508,15 @@ function confirmConflicts(issues) {
       msg.textContent = t("conflict." + it.code);
       const keys = document.createElement("div");
       keys.className = "conflict-keys";
-      keys.textContent = it.keys.map((k) => t("cfg." + k)).join(" · ");
+      // 旁路相关的键名文案在 bypass.* 下
+      keys.textContent = it.keys.map((k) => (t("cfg." + k) !== "cfg." + k ? t("cfg." + k) : t("bypass." + k))).join(" · ");
       li.appendChild(msg);
       li.appendChild(keys);
       list.appendChild(li);
     }
+    // block 级别 (如两种旁路同时开启) 不允许「仍然保存」
+    const blocked = issues.some((it) => it.level === "block");
+    document.getElementById("conflictSave").style.display = blocked ? "none" : "";
     const done = (v) => {
       overlay.classList.add("hidden");
       document.getElementById("conflictSave").onclick = null;
