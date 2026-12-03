@@ -19,10 +19,12 @@ seto_wait_reboot() {
 	case "$SETO_DEVICE" in
 	*:*)
 		for _ in $(seq 60); do
-			cand=$(adb mdns services 2>/dev/null | awk -v ip="$ip" '$2 ~ /_adb-tls-connect/ && index($3, ip ":") == 1 {print $3; exit}')
-			if [ -n "$cand" ] && adb connect "$cand" 2>/dev/null | grep -q connected; then
-				SETO_DEVICE=$cand; break
-			fi
+			# mDNS 里可能还缓存着失效的旧端口, 逐个尝试
+			found=""
+			for cand in $(adb mdns services 2>/dev/null | awk -v ip="$ip" '$0 ~ /_adb-tls-connect/ {for (i = 1; i <= NF; i++) if (index($i, ip ":") == 1) print $i}'); do
+				if adb connect "$cand" 2>/dev/null | grep -q '^connected'; then found=$cand; break; fi
+			done
+			if [ -n "$found" ]; then SETO_DEVICE=$found; break; fi
 			sleep 3
 		done ;;
 	esac
