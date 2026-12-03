@@ -3,8 +3,8 @@
 cd "$(dirname "$0")/.." || exit 1
 . tests/lib/assert.sh
 LIB=$PWD/SetoSkins/lib/seto_launch.sh
-BINS="SetoCharge SetoLog SetoSpecificApp SetoSpecificCurrent SetoStop Seto_temp_threshold Seto_desc"
-CONFLICT_BINS="SetoCharge Seto_temp_threshold SetoSpecificApp SetoSpecificCurrent SetoStop"
+BINS="SetoCharge SetoLog SetoSpecificApp SetoSpecificCurrent SetoStop Seto_temp_threshold Seto_desc Seto_bypass"
+CONFLICT_BINS="SetoCharge Seto_temp_threshold SetoSpecificApp SetoSpecificCurrent SetoStop Seto_bypass"
 
 # 搭一个假模块根: system/ 下桩二进制 + 桩脚本, 每个被执行时把名字追加到 $ROOT/launched
 make_root() {
@@ -45,6 +45,13 @@ test_launch_conflict_skips() {
 	for b in $CONFLICT_BINS; do assert_not_contains "$got" "$b " "$b skipped"; done
 	assert_contains "$got" "a.sh " "scripts still launched"
 	assert_contains "$got" "Seto_desc " "Seto_desc is not a charge-control binary, never skipped"
+}
+
+test_conflict_count_counts_closed_loop_bypass() {
+	make_root; setup_env
+	printf '充电调速=true\n' >"$ROOT/配置.prop"
+	printf '闭环旁路=true\n' >"$ROOT/旁路充电配置.prop"
+	assert_eq 2 "$(seto_conflict_count "$ROOT")"
 }
 
 test_conflict_count_missing_bypass_file() {

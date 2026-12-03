@@ -8,7 +8,7 @@
 
 SETO_SH=${SETO_SH:-/system/bin/sh}
 # 调速类开关同开两个及以上时会互相冲突的二进制
-SETO_CONFLICT_BINS="SetoCharge Seto_temp_threshold SetoSpecificApp SetoSpecificCurrent SetoStop"
+SETO_CONFLICT_BINS="SetoCharge Seto_temp_threshold SetoSpecificApp SetoSpecificCurrent SetoStop Seto_bypass"
 
 # <键> <文件>: 打印第一个匹配行 = 之后的值
 seto_prop_value() {
@@ -21,7 +21,7 @@ seto_conflict_count() {
 	for key in 修改最大电流数 充电调速 自定义阶梯模式 亮息屏调速 当电流低于阈值执行停充 分应用调速 无温控应用; do
 		[ "$(seto_prop_value "$key" "$root/配置.prop")" = "true" ] && n=$((n + 1))
 	done
-	for key in 全局旁路 分应用旁路; do
+	for key in 全局旁路 分应用旁路 闭环旁路; do
 		[ "$(seto_prop_value "$key" "$root/旁路充电配置.prop")" = "true" ] && n=$((n + 1))
 	done
 	echo "$n"

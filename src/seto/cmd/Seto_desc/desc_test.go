@@ -31,16 +31,33 @@ func TestDescribe(t *testing.T) {
 		{"fast", rd(61, 360, -8030000, true), "[ ✅充电中 电量61% 温度36℃ 电流8030mA ] Seto Thermal"},
 	}
 	for _, c := range cases {
-		if got := Describe(c.r, -1); got != c.want {
+		if got := Describe(c.r, -1, false); got != c.want {
 			t.Errorf("%s:\n got  %q\n want %q", c.name, got, c.want)
 		}
 	}
 }
 
 func TestDescribeMinusPositive(t *testing.T) {
-	got := Describe(rd(61, 360, 8030000, true), 1)
+	got := Describe(rd(61, 360, 8030000, true), 1, false)
 	want := "[ ✅充电中 电量61% 温度36℃ 电流8030mA ] Seto Thermal"
 	if got != want {
 		t.Errorf("got %q want %q", got, want)
+	}
+}
+
+func TestDescribeBypass(t *testing.T) {
+	cases := []struct {
+		name string
+		r    sysfs.Reading
+		want string
+	}{
+		{"bypass_row", rd(58, 460, -120000, true), "[ 🔁闭环旁路中 电量58% 温度46℃ 电池电流120mA ] Seto Thermal"},
+		{"bypass_full", rd(100, 460, 0, true), "[ 🔁闭环旁路中 电量100% 温度46℃ 电池电流0mA ] Seto Thermal"},
+		{"bypass_unplugged", rd(58, 460, 300000, false), "[ 🔋放电中 电量58% 温度46℃ 电流300mA ] Seto Thermal | 使用WebUI配置"},
+	}
+	for _, c := range cases {
+		if got := Describe(c.r, -1, true); got != c.want {
+			t.Errorf("%s:\n got  %q\n want %q", c.name, got, c.want)
+		}
 	}
 }

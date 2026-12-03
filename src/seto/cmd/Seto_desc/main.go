@@ -71,7 +71,7 @@ func main() {
 		fg := screen && sys.ManagerForeground(pkgs)
 		refresh, next := sched.Decide(now, screen, fg)
 		if refresh {
-			WriteDescription(prop, Describe(sys.Read(), minus))
+			WriteDescription(prop, Describe(sys.Read(), minus, sys.ReadString("/dev/seto_bypass") == "1"))
 		}
 		time.Sleep(next)
 	}
