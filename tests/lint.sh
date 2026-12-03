@@ -30,12 +30,12 @@ if [ -f SetoSkins/webroot/index.html ]; then
 	fi
 fi
 # Go: go vet + gofmt (本机有 go 时)
-if command -v go >/dev/null 2>&1 && [ -d src/seto_desc ]; then
-	if ! out=$(cd src/seto_desc && go vet ./... 2>&1); then
+if command -v go >/dev/null 2>&1 && [ -d src/seto ]; then
+	if ! out=$(cd src/seto && go vet ./... 2>&1); then
 		echo "FAIL go  vet"; echo "$out" | sed 's/^/    /'; fail=1
 	fi
-	if [ -n "$(cd src/seto_desc && gofmt -l .)" ]; then
-		echo "FAIL go  gofmt: $(cd src/seto_desc && gofmt -l . | tr '\n' ' ')"; fail=1
+	if [ -n "$(cd src/seto && gofmt -l .)" ]; then
+		echo "FAIL go  gofmt: $(cd src/seto && gofmt -l . | tr '\n' ' ')"; fail=1
 	fi
 fi
 [ "$fail" -eq 0 ] && echo "lint OK"

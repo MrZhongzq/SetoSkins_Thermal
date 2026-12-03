@@ -30,15 +30,19 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: src/seto_desc/go.mod
+          go-version-file: src/seto/go.mod
+          cache: false
 
-      - name: Build Seto_desc
+      - name: Build Go daemons (Seto_desc, Seto_bypass)
         run: |
-          cd src/seto_desc
+          cd src/seto
           go vet ./...
           go test ./...
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o "$GITHUB_WORKSPACE/SetoSkins/system/Seto_desc" .
-          chmod 755 "$GITHUB_WORKSPACE/SetoSkins/system/Seto_desc"
+          for d in cmd/*/; do
+            name=$(basename "$d")
+            CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o "$GITHUB_WORKSPACE/SetoSkins/system/$name" "./cmd/$name"
+            chmod 755 "$GITHUB_WORKSPACE/SetoSkins/system/$name"
+          done
 
       - name: 2. Build module zip
         run: |

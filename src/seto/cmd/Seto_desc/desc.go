@@ -1,6 +1,10 @@
 package main
 
-import "fmt"
+import (
+	"fmt"
+
+	"seto/internal/sysfs"
+)
 
 // DefaultDescription 是功能关闭时的模块简介。
 const DefaultDescription = "Multi-function thermal control for MIUI/HyperOS | Supports Magisk, KernelSU, SukiSU | Config: /data/adb/modules/SetoSkins/"
@@ -12,17 +16,9 @@ const (
 	fullPercent = 100
 )
 
-// Reading 是一次采样的电池状态。
-type Reading struct {
-	Capacity  int   // 电量百分比
-	TempDeci  int   // 电池温度, 0.1℃
-	CurrentUA int64 // current_now 原始值, µA, 符号约定因机型而异
-	Plugged   bool  // usb 或 wireless online
-}
-
 // Describe 生成简介文字。minus 决定电流符号: CurrentUA*minus > 0 为充电。
 // 规则从上到下取第一个匹配, 见 docs/superpowers/specs/2026-12-03-seto-desc-daemon-design.md。
-func Describe(r Reading, minus int) string {
+func Describe(r sysfs.Reading, minus int) string {
 	cur := r.CurrentUA
 	if cur < 0 {
 		cur = -cur

@@ -1,4 +1,6 @@
-package main
+// Package sysfs 读取 (以及在 Seto_bypass 中写入) 充电相关的 sysfs 节点。
+// 所有路径都加 Sys.Root 前缀: 设备上为空, 测试里指向临时目录。
+package sysfs
 
 import (
 	"bytes"
@@ -8,13 +10,12 @@ import (
 	"strings"
 )
 
-// Sys 读取设备状态。所有路径都加 Root 前缀: 设备上为空, 测试里指向临时目录。
 type Sys struct{ Root string }
 
 func (s Sys) path(abs string) string { return filepath.Join(s.Root, filepath.FromSlash(abs)) }
 
-// readInt 读一个整数节点, 读不到或解析失败返回 0。
-func (s Sys) readInt(abs string) int64 {
+// ReadInt 读一个整数节点, 读不到或解析失败返回 0。
+func (s Sys) ReadInt(abs string) int64 {
 	b, err := os.ReadFile(s.path(abs))
 	if err != nil {
 		return 0
@@ -26,13 +27,30 @@ func (s Sys) readInt(abs string) int64 {
 	return v
 }
 
+// Reading 是一次采样的电池状态。
+type Reading struct {
+	Capacity  int   // 电量百分比
+	TempDeci  int   // 电池温度, 0.1℃
+	CurrentUA int64 // current_now 原始值, µA, 符号约定因机型而异
+	Plugged   bool  // usb 或 wireless online
+}
+
+// ReadString 读一个文本节点, 去掉首尾空白; 读不到返回 ""。
+func (s Sys) ReadString(abs string) string {
+	b, err := os.ReadFile(s.path(abs))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
 func (s Sys) Read() Reading {
 	const ps = "/sys/class/power_supply/"
 	return Reading{
-		Capacity:  int(s.readInt(ps + "battery/capacity")),
-		TempDeci:  int(s.readInt(ps + "battery/temp")),
-		CurrentUA: s.readInt(ps + "battery/current_now"),
-		Plugged:   s.readInt(ps+"usb/online") == 1 || s.readInt(ps+"wireless/online") == 1,
+		Capacity:  int(s.ReadInt(ps + "battery/capacity")),
+		TempDeci:  int(s.ReadInt(ps + "battery/temp")),
+		CurrentUA: s.ReadInt(ps + "battery/current_now"),
+		Plugged:   s.ReadInt(ps+"usb/online") == 1 || s.ReadInt(ps+"wireless/online") == 1,
 	}
 }
 

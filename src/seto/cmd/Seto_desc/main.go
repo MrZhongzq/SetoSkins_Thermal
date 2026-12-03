@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"time"
+
+	"seto/internal/sysfs"
 )
 
 const cfgRecheck = 30 * time.Second
@@ -33,7 +35,7 @@ func managers() []string {
 	pkgs := append([]string(nil), defaultManagers...)
 	out, err := exec.Command("magisk", "--sqlite", "SELECT value FROM strings WHERE key='requester'").Output()
 	if err == nil {
-		if p := ParseRequester(string(out)); p != "" {
+		if p := sysfs.ParseRequester(string(out)); p != "" {
 			pkgs = append(pkgs, p)
 		}
 	}
@@ -50,10 +52,10 @@ func main() {
 		WriteDescription(prop, DefaultDescription)
 		return
 	}
-	minus := ReadMinus(filepath.Join(root, "system", "minus"))
+	minus := sysfs.ReadMinus(filepath.Join(root, "system", "minus"))
 	pkgs := managers()
 
-	var sys Sys
+	var sys sysfs.Sys
 	var sched Scheduler
 	lastCfg := time.Now()
 	for {
