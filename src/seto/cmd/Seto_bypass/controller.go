@@ -12,7 +12,7 @@ const (
 	initTargetUA      = 2000000 // 进入时的初始目标
 	floorUA           = 1600000 // 初始下限: 再低会掉出电荷泵直充 (1:1 实测临界在 1.0~1.5A)
 	floorBumpUA       = 400000  // 自适应下限每次抬高
-	cpDropSamples     = 2       // 调低后电荷泵掉线几次就抬下限
+	cpDropSamples     = 2       // 调低后几轮内电荷泵掉线几次就抬下限
 	cpGoneExitSamples = 3       // 目标已在上限仍掉线几次就退出
 	extMismatchRounds = 2       // 读回连续几轮不一致算外部改写
 
@@ -41,6 +41,7 @@ type Action struct {
 	Write  bool
 	FCC    int64
 	Enter  bool
+	FCC0   int64 // Enter 时: 进入前的 FCC, 写进状态文件供异常恢复
 	Exit   bool
 	Reason string
 }
@@ -68,7 +69,10 @@ type Controller struct {
 	justWrote   bool // 上一轮写过 FCC: 本轮读回可能还是旧值
 	mismatch    int
 	lastCCL     int
+	levelMoved  bool // 档位变了, 等第一个不是我们写的读回值当新上限
 	lastDir     direction
+	round       int // 旁路中的轮数
+	downRound   int // 最近一次调低是第几轮
 	cpLow       int
 }
 
@@ -111,6 +115,9 @@ func (c *Controller) stepIdle(s Sample) Action {
 		return Action{}
 	}
 	c.eligibleRun = 0
+	if s.FCC <= 0 {
+		return Action{} // 读失败: 这一轮不算, 下一轮重新判定
+	}
 	if s.FCC < floorUA {
 		// 本次插电不再反复判定, 否则每 30 秒一条日志 / 一个 Toast
 		c.blocked = true
@@ -120,13 +127,14 @@ func (c *Controller) stepIdle(s Sample) Action {
 	c.fcc0, c.cap, c.floor = s.FCC, s.FCC, floorUA
 	c.target = clamp(initTargetUA, c.floor, c.cap)
 	c.lastCCL = s.CCL
-	c.mismatch, c.cpLow, c.lastDir = 0, 0, dirNone
-	return c.write(Action{Enter: true, Reason: "enter"})
+	c.mismatch, c.cpLow, c.lastDir, c.levelMoved, c.round = 0, 0, dirNone, false, 0
+	return c.write(Action{Enter: true, FCC0: s.FCC, Reason: "enter"})
 }
 
 func (c *Controller) stepActive(s Sample) Action {
 	wasJust := c.justWrote
 	c.justWrote = false
+	c.round++
 
 	// 退出条件, 按顺序
 	switch {
@@ -153,17 +161,24 @@ func (c *Controller) stepActive(s Sample) Action {
 		return c.exit("cp_gone", false)
 	}
 
-	// 外部改写: 档位变化, 或 (跳过刚写入的那一轮后) 读回连续不一致
-	external := s.CCL != c.lastCCL
-	c.lastCCL = s.CCL
-	if !wasJust {
+	// 外部改写: 读回不是我们写的值。刚写入那一轮读回可能还是旧值, 不判定;
+	// 读失败 (sysfs 返回 0) 不判定, 否则 cap 会变成 0。
+	// 档位变化本身不说明上限是多少 (实测换档时 FCC 读回常常不变), 只是让下一个
+	// 外来读回值立即生效, 不必再等 extMismatchRounds 轮。
+	if s.CCL != c.lastCCL {
+		c.levelMoved = true
+		c.lastCCL = s.CCL
+	}
+	external := false
+	if !wasJust && s.FCC > 0 {
 		if s.FCC != c.lastWritten {
 			c.mismatch++
 		} else {
 			c.mismatch = 0
 		}
-		if c.mismatch >= extMismatchRounds {
+		if c.mismatch >= extMismatchRounds || (c.levelMoved && c.mismatch > 0) {
 			external = true
+			c.levelMoved = false
 		}
 	}
 	reason := ""
@@ -179,8 +194,8 @@ func (c *Controller) stepActive(s Sample) Action {
 		reason = "external"
 	}
 
-	// 自适应下限: 是我们调低导致掉出直充
-	if c.cpLow >= cpDropSamples && c.lastDir == dirDown {
+	// 自适应下限: 是我们刚调低导致掉出直充 (调低后 cpDropSamples 轮内)
+	if c.cpLow >= cpDropSamples && c.lastDir == dirDown && c.round-c.downRound <= cpDropSamples {
 		c.floor = c.target + floorBumpUA
 		if c.floor > c.cap {
 			return c.exit("floor_over_cap", true)
@@ -202,6 +217,7 @@ func (c *Controller) stepActive(s Sample) Action {
 	if c.target != c.lastWritten {
 		if c.target < c.lastWritten {
 			c.lastDir = dirDown
+			c.downRound = c.round
 		} else {
 			c.lastDir = dirUp
 		}
@@ -218,6 +234,13 @@ func (c *Controller) Exit(reason string) Action {
 	return c.exit(reason, false)
 }
 
+// AbortEnter: I/O 层没能完成进入 (状态文件写不进去), 当作没进入, 本次插电不再尝试。
+func (c *Controller) AbortEnter() {
+	c.active = false
+	c.eligibleRun = 0
+	c.blocked = true
+}
+
 func (c *Controller) write(a Action) Action {
 	a.Write = true
 	a.FCC = c.target
@@ -228,7 +251,7 @@ func (c *Controller) write(a Action) Action {
 
 func (c *Controller) exit(reason string, block bool) Action {
 	restore := c.fcc0
-	if c.cap < restore {
+	if c.cap > 0 && c.cap < restore {
 		restore = c.cap
 	}
 	c.active = false

@@ -63,8 +63,19 @@ func (r *Runner) Run(stop <-chan struct{}) error {
 			cfg = LoadConfig(r.CfgPath)
 			ctrl.SetConfig(cfg)
 		}
+		if !ctrl.Active() && statePending(r.StatePath) {
+			// 上次退出时恢复失败: 先重试, 成功前不进入 (否则会把旁路值当成原值存下来)
+			if st, _, err := restoreState(r.Sys, r.StatePath); err == nil {
+				r.logf(fmt.Sprintf("recover (retry) fcc=%d mode=%o", st.FCC0, st.Mode))
+			} else {
+				r.Sleep(ctrl.Interval())
+				continue
+			}
+		}
 		s := toSample(r.Sys.ReadCharger(), r.Minus)
-		r.apply(ctrl.Step(s), s, cfg, &mode)
+		if !r.apply(ctrl.Step(s), s, cfg, &mode) {
+			ctrl.AbortEnter()
+		}
 		if !ctrl.Active() && (!cfg.Enabled || cfg.LegacyOn) {
 			return nil // 配置关闭: 已退出并恢复
 		}
@@ -72,25 +83,31 @@ func (r *Runner) Run(stop <-chan struct{}) error {
 	}
 }
 
-func (r *Runner) apply(a Action, s Sample, cfg Config, mode *os.FileMode) {
+// apply 执行控制器的 Action。返回 false 表示进入没能完成 (状态文件写不进去),
+// 此时什么都没写, 调用方要 AbortEnter。
+func (r *Runner) apply(a Action, s Sample, cfg Config, mode *os.FileMode) bool {
 	if a.Enter {
-		fcc0 := r.Sys.ReadInt(fccNode)
 		if m, err := r.Sys.Mode(fccNode); err == nil {
 			*mode = m
 		}
-		if err := SaveState(r.StatePath, State{FCC0: fcc0, Mode: *mode}); err != nil {
-			r.logf("save state failed: " + err.Error())
+		// 先存恢复依据再动 FCC: 存不下就不进入, 否则被 kill -9 后没法恢复
+		if err := SaveState(r.StatePath, State{FCC0: a.FCC0, Mode: *mode}); err != nil {
+			r.logf("enter_aborted: save state failed: " + err.Error())
+			return false
 		}
 		os.WriteFile(r.FlagPath, []byte("1"), 0644)
 	}
+	var werr error
 	if a.Write {
-		if err := r.Sys.WriteInt(fccNode, a.FCC); err != nil {
-			r.logf(fmt.Sprintf("write fcc=%d failed: %v", a.FCC, err))
+		if werr = r.Sys.WriteInt(fccNode, a.FCC); werr != nil {
+			r.logf(fmt.Sprintf("write fcc=%d failed: %v", a.FCC, werr))
 		}
 	}
 	if a.Exit {
 		r.Sys.Chmod(fccNode, *mode)
-		os.Remove(r.StatePath)
+		if werr == nil {
+			os.Remove(r.StatePath) // 恢复失败时留着, 下一轮重试
+		}
 		os.Remove(r.FlagPath)
 	}
 	if text := toastText(a, s, cfg); text != "" && r.Notify != nil {
@@ -100,4 +117,5 @@ func (r *Runner) apply(a Action, s Sample, cfg Config, mode *os.FileMode) {
 		r.logf(fmt.Sprintf("%s fcc=%d batt=%dmA cp=%dmA temp=%d.%d soc=%d ccl=%d type=%s",
 			a.Reason, a.FCC, s.BattUA/1000, s.CPMA, s.TempDeci/10, s.TempDeci%10, s.SOC, s.CCL, s.RealType))
 	}
+	return true
 }

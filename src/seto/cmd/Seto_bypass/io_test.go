@@ -16,7 +16,8 @@ type fakeDevice struct {
 	root string
 	dir  string // 状态文件 / 标志 / 日志 / 配置所在目录
 
-	notify func(string) // 为 nil 时不弹
+	notify    func(string) // 为 nil 时不弹
+	statePath string       // 非空时代替默认状态文件路径
 }
 
 func newFake(t *testing.T) *fakeDevice {
@@ -45,10 +46,15 @@ func (f *fakeDevice) set(rel, v string) {
 }
 func (f *fakeDevice) sys() sysfs.Sys { return sysfs.Sys{Root: f.root} }
 func (f *fakeDevice) cfg() string    { return filepath.Join(f.dir, "旁路充电配置.prop") }
-func (f *fakeDevice) state() string  { return filepath.Join(f.dir, "bypass_state") }
-func (f *fakeDevice) flag() string   { return filepath.Join(f.dir, "seto_bypass") }
-func (f *fakeDevice) log() string    { return filepath.Join(f.dir, "bypass.log") }
-func (f *fakeDevice) fcc() int64     { return f.sys().ReadInt(fccNode) }
+func (f *fakeDevice) state() string {
+	if f.statePath != "" {
+		return f.statePath
+	}
+	return filepath.Join(f.dir, "bypass_state")
+}
+func (f *fakeDevice) flag() string { return filepath.Join(f.dir, "seto_bypass") }
+func (f *fakeDevice) log() string  { return filepath.Join(f.dir, "bypass.log") }
+func (f *fakeDevice) fcc() int64   { return f.sys().ReadInt(fccNode) }
 func (f *fakeDevice) writable() bool {
 	m, _ := f.sys().Mode(fccNode)
 	return m&0200 != 0
@@ -184,5 +190,72 @@ func TestAppendLogTruncates(t *testing.T) {
 	}
 	if !strings.HasPrefix(string(b), line) {
 		t.Fatal("should start at a line boundary")
+	}
+}
+
+// breakNode / fixNode: 把 FCC 节点换成目录让写入失败, 再换回文件 (值 v, 权限 0444)
+func (f *fakeDevice) breakNode() {
+	p := filepath.Join(f.root, filepath.FromSlash(fccNode[1:]))
+	os.Chmod(p, 0644)
+	os.Remove(p)
+	os.Mkdir(p, 0755)
+}
+func (f *fakeDevice) fixNode(v string) {
+	p := filepath.Join(f.root, filepath.FromSlash(fccNode[1:]))
+	os.Chmod(p, 0755) // Windows 上只读目录删不掉
+	os.Remove(p)
+	f.set(fccNode[1:], v)
+	f.sys().Chmod(fccNode, 0444)
+}
+
+// I1: 状态文件写不进去就不进入 (否则被 kill -9 后没有恢复依据), 本次插电不再尝试
+func TestRunAbortsEnterWhenStateCannotBeSaved(t *testing.T) {
+	f := newFake(t)
+	blocker := filepath.Join(f.dir, "blocker")
+	os.WriteFile(blocker, nil, 0644) // 状态文件的目录其实是个文件
+	f.statePath = filepath.Join(blocker, "bypass_state")
+	var got []string
+	f.notify = func(s string) { got = append(got, s) }
+	f.run(nil, 8)
+	if f.fcc() != 3000000 || f.writable() || exists(f.flag()) || len(got) != 0 {
+		t.Fatalf("must not touch FCC: fcc=%d writable=%v flag=%v toasts=%q", f.fcc(), f.writable(), exists(f.flag()), got)
+	}
+	log, _ := os.ReadFile(f.log())
+	if n := strings.Count(string(log), "enter_aborted"); n != 1 {
+		t.Fatalf("want exactly one enter_aborted, got %d:\n%s", n, log)
+	}
+}
+
+// I2: 退出时恢复写入失败, 状态文件要留着, 下一轮重试成功后才删
+func TestRunRetriesFailedRestore(t *testing.T) {
+	f := newFake(t)
+	var stateAfterFail bool
+	f.run(map[int]func(){
+		3: func() { // 已进入; 节点坏掉, 同时降温触发退出
+			f.breakNode()
+			f.set("sys/class/power_supply/battery/temp", "399")
+		},
+		4: func() { // 退出时写入失败
+			stateAfterFail = exists(f.state())
+			f.fixNode("2000000")
+		},
+	}, 5)
+	if !stateAfterFail {
+		t.Fatal("state file must survive a failed restore")
+	}
+	if f.fcc() != 3000000 || f.writable() || exists(f.state()) {
+		t.Fatalf("retry should restore: fcc=%d writable=%v state=%v", f.fcc(), f.writable(), exists(f.state()))
+	}
+}
+
+// I2: 启动时恢复失败也留着状态文件, 下次启动再试
+func TestRecoverKeepsStateWhenWriteFails(t *testing.T) {
+	f := newFake(t)
+	os.WriteFile(f.cfg(), []byte("闭环旁路=false\n"), 0644)
+	SaveState(f.state(), State{FCC0: 3000000, Mode: 0444})
+	f.breakNode()
+	f.run(nil, 1)
+	if !exists(f.state()) {
+		t.Fatal("state file must be kept when restore fails")
 	}
 }

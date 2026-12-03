@@ -341,3 +341,106 @@ func TestStepExitRestoresMinFcc0Cap(t *testing.T) {
 		t.Fatalf("restore fcc0 when cap unchanged: %+v", a)
 	}
 }
+
+// C1: FCC 节点读失败 (sysfs 返回 0) 不能当成外部改写, 否则 cap=0、退出时把 FCC 写成 0
+func TestStepReadFailureIsNotExternal(t *testing.T) {
+	c := enter(t)
+	c.Step(settled(2000000, 0))
+	for i := 0; i < 3; i++ {
+		if a := c.Step(settled(0, 0)); a.Exit || (a.Write && a.FCC <= 0) {
+			t.Fatalf("read failure round %d: %+v", i, a)
+		}
+	}
+	last := int64(2000000)
+	for i := 0; i < 10; i++ {
+		if a := c.Step(settled(last, -500000)); a.Write {
+			last = a.FCC
+		}
+	}
+	if last != 3000000 {
+		t.Fatalf("cap must survive read failures, reached %d", last)
+	}
+	x := settled(last, 0)
+	x.Online = false
+	if a := c.Step(x); !a.Exit || a.FCC != 3000000 {
+		t.Fatalf("exit must restore 3000000: %+v", a)
+	}
+}
+
+// C1: 进入那一刻 FCC 读失败, 不进入, 也不拉黑本次插电
+func TestStepReadFailureAtEntryDoesNotBlock(t *testing.T) {
+	c := NewController(cfgOn)
+	s := hot()
+	s.FCC = 0
+	for i := 0; i < 3; i++ {
+		if a := c.Step(s); a.Enter || a.Write || a.Reason != "" {
+			t.Fatalf("must not act on failed read: %+v", a)
+		}
+	}
+	var a Action
+	for i := 0; i < 3; i++ {
+		a = c.Step(hot())
+	}
+	if !a.Enter || a.FCC0 != 3000000 {
+		t.Fatalf("should enter once the read works, carrying fcc0: %+v", a)
+	}
+}
+
+// C2: 换档后读回仍是我们自己写的值 (实测 ccl 0→10 时 FCC 读回不变), 不能拿它当上限
+func TestStepLevelChangeWithOwnReadbackKeepsCap(t *testing.T) {
+	c := enter(t)
+	c.Step(settled(2000000, 0))
+	last := int64(2000000)
+	for i := 0; i < 10; i++ {
+		x := settled(last, -500000)
+		x.CCL = 11 + i%2 // 高温时 mi_thermald 频繁换档
+		if a := c.Step(x); a.Write {
+			last = a.FCC
+		}
+	}
+	if last != 3000000 {
+		t.Fatalf("level changes must not pull cap down to our own target, reached %d", last)
+	}
+}
+
+// C2: 换档后读回滞后一轮才出现固件的新值, 出现时立即采用 (不必再等两轮)
+func TestStepLevelChangeTakesFirstForeignReadback(t *testing.T) {
+	c := enter(t)
+	c.Step(settled(2000000, 0))
+	x := settled(2000000, 0)
+	x.CCL = 11
+	c.Step(x) // 读回还是我们的值
+	y := settled(2500000, 0)
+	y.CCL = 11
+	c.Step(y) // 固件的新值: cap=2500000
+	last := int64(2000000)
+	for i := 0; i < 10; i++ {
+		z := settled(last, -500000)
+		z.CCL = 11
+		if a := c.Step(z); a.Write {
+			if a.FCC > 2500000 {
+				t.Fatalf("wrote %d above new cap 2500000", a.FCC)
+			}
+			last = a.FCC
+		}
+	}
+	if last != 2500000 {
+		t.Fatalf("should reach new cap 2500000, got %d", last)
+	}
+}
+
+// I3: 自适应下限只针对「刚调低就掉出直充」; 很久以前的一次调低不算
+func TestStepAdaptiveFloorNeedsRecentDown(t *testing.T) {
+	c := enter(t)
+	c.Step(settled(2000000, 300000)) // 调低到 1800000
+	for i := 0; i < 6; i++ {
+		c.Step(settled(1800000, 0)) // 死区内, 不再调整
+	}
+	low := settled(1800000, 0)
+	low.CPMA = 50
+	for i := 0; i < 2; i++ {
+		if a := c.Step(low); a.Reason == "floor_raised" || a.Exit {
+			t.Fatalf("stale down step must not raise the floor: %+v", a)
+		}
+	}
+}

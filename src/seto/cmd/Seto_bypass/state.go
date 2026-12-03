@@ -39,17 +39,33 @@ func LoadState(path string) (State, bool) {
 	return State{FCC0: fcc, Mode: os.FileMode(mode)}, true
 }
 
-// Recover: 状态文件存在说明上次没走完退出流程, 把 FCC 和权限恢复成进入前, 然后删除状态文件。
+// Recover: 状态文件存在说明上次没走完退出流程, 把 FCC 和权限恢复成进入前。
+// 只有 FCC 写回成功才删除状态文件, 失败时留着下一轮 / 下次启动再试。
 func Recover(sys sysfs.Sys, statePath string, logf func(string)) {
+	if st, ok, err := restoreState(sys, statePath); ok {
+		logf(fmt.Sprintf("recover fcc=%d mode=%o err=%v", st.FCC0, st.Mode, err))
+	}
+}
+
+// statePending: 有一份有效的状态文件等着恢复。
+func statePending(statePath string) bool {
+	_, ok := LoadState(statePath)
+	return ok
+}
+
+// restoreState 按状态文件恢复; ok 表示有有效的状态文件 (无论恢复是否成功)。
+func restoreState(sys sysfs.Sys, statePath string) (State, bool, error) {
 	st, ok := LoadState(statePath)
 	if !ok {
 		os.Remove(statePath) // 损坏的状态文件也清掉
-		return
+		return st, false, nil
 	}
 	err := sys.WriteInt(fccNode, st.FCC0)
+	if err == nil {
+		os.Remove(statePath)
+	}
 	if cerr := sys.Chmod(fccNode, st.Mode); err == nil {
 		err = cerr
 	}
-	os.Remove(statePath)
-	logf(fmt.Sprintf("recover fcc=%d mode=%o err=%v", st.FCC0, st.Mode, err))
+	return st, true, err
 }
