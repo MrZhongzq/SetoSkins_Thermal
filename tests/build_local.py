@@ -3,7 +3,7 @@
 用法: python tests/build_local.py <version> <versionCode>
 输出: out/SetoSkins_Thermal_<version>.zip, 并打印其路径
 需要本机有 Go: 打包前编译 src/seto/cmd/* -> 包内 system/<程序名>
-有 Android SDK + javac 时另编译 src/toast -> 包内 lib/seto_toast.dex (没有则跳过, 只是不弹 Toast)
+有 Android SDK + javac 时另编译 src/toast -> 包内 system/etc/seto/seto_toast.dex (没有则跳过, 只是不弹 Toast)
 """
 import os
 import shutil
@@ -21,7 +21,7 @@ GO_SRC = ROOT / "src" / "seto"
 GO_CMDS = ("Seto_desc", "Seto_bypass")
 EXCLUDE_TOP = {"工口本"}
 # 仓库里可能残留的编译产物, 打包时一律用现编译的
-EXCLUDE_REL = {f"system/{c}" for c in GO_CMDS} | {"lib/seto_toast.dex"}
+EXCLUDE_REL = {f"system/{c}" for c in GO_CMDS} | {"system/etc/seto/seto_toast.dex"}
 # 文本文件统一 LF (promote.yml 也对 .sh 做了 sed 's/\r$//')
 LF_SUFFIXES = {".sh", ".prop", ".conf", ".rc", ".xml"}
 LF_NAMES = {"update-binary", "updater-script"}
@@ -44,7 +44,7 @@ def build_go(cmd: str, out_file: Path) -> bool:
 
 
 TOAST_SRC = ROOT / "src" / "toast"
-TOAST_REL = "lib/seto_toast.dex"
+TOAST_REL = "system/etc/seto/seto_toast.dex"  # Magisk / KSU 开机挂载到 /system/etc/seto/, 所有用户可读
 
 
 def _sdk() -> Path | None:

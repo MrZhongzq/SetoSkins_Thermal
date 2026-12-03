@@ -25,11 +25,8 @@ func moduleRoot() string {
 func main() {
 	runtime.GOMAXPROCS(1)
 	root := moduleRoot()
-	// 模块里的 dex 在 /data/adb 下, system 用户读不到; 复制到 /dev 再用。没有 dex 时不弹 Toast
-	dex := stagedDex
-	if !stageDex(filepath.Join(root, "lib", "seto_toast.dex"), dex) {
-		dex = filepath.Join(root, "lib", "seto_toast.dex")
-	}
+	// dex 优先用 systemless 挂载出来的路径, 见 toast.go; 都没有时不弹 Toast
+	dex := pickDex(mountedDex, filepath.Join(root, moduleDex), stagedDex)
 	// 自检: Seto_bypass --toast "文字" 走与正式运行相同的路径弹一条 Toast, 用于排查「为什么不弹」
 	if len(os.Args) == 3 && os.Args[1] == "--toast" {
 		cmd := toastCommand(dex, os.Args[2])

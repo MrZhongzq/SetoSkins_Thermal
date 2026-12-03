@@ -56,8 +56,8 @@ jobs:
           mkdir -p /tmp/toast/classes
           javac -encoding UTF-8 --release 8 -nowarn -cp "$JAR" -d /tmp/toast/classes $(find src/toast -name '*.java')
           "$D8" --min-api 26 --lib "$JAR" --output /tmp/toast $(find /tmp/toast/classes -name '*.class')
-          mkdir -p SetoSkins/lib
-          cp /tmp/toast/classes.dex SetoSkins/lib/seto_toast.dex
+          mkdir -p SetoSkins/system/etc/seto
+          cp /tmp/toast/classes.dex SetoSkins/system/etc/seto/seto_toast.dex
 
       - name: 2. Build module zip
         run: |

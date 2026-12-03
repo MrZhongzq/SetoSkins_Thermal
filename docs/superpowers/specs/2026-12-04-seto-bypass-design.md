@@ -145,10 +145,10 @@
 
 打游戏时看不到模块简介，所以进入、退出旁路时弹一条 Toast。HyperOS 会静默丢弃来自 Shell 的通知，振动在本机也无感，因此用 Toast：
 
-- `src/toast/seto/Toast.java` 编译成 `lib/seto_toast.dex`（构建时需要 Android SDK + javac；没有就跳过，只是不弹）
+- `src/toast/seto/Toast.java` 编译成 `system/etc/seto/seto_toast.dex`（构建时需要 Android SDK + javac；没有就跳过，只是不弹）
 - `Seto_bypass` 只在进入、退出的那一刻启动一次：`app_process /system/bin seto.Toast "<文字>"`，弹完约 5 秒后它自己退出；Go 不等待它，也不阻塞控制循环
 - 必须以 **system（uid 1000）** 运行：通知服务登记 Toast 时会校验调用方与包名（系统上下文为 `android`）是否一致，root 会被拒。由 root 的 `Seto_bypass` 用 `SysProcAttr.Credential` 切换身份，不经过 su，不会触发 Magisk 的授权提示
-- dex 必须放在 system 用户能读的位置：模块目录在 `/data/adb` 下（700 root），所以启动时复制到 `/dev/seto_toast.dex`（tmpfs，0644）；子进程工作目录设为 `/`
+- dex 必须放在 system 用户能读的位置：模块目录在 `/data/adb` 下（700 root）。按用户的提议，dex 放在模块的 `system/etc/seto/` 里，由 Magisk / KSU 开机时 systemless 挂载到 `/system/etc/seto/seto_toast.dex`：文件本体只在模块里，卸载模块后挂载消失。挂载不存在时（刚装完未重启等）才复制一份到 `/dev/seto_toast.dex`（tmpfs，重启清空）兜底；子进程工作目录设为 `/`
 - 文案：进入「🔁 已进入闭环旁路 · 电池 46.2℃」；退出带原因（降温、拔线、不是电荷泵直充、电量过低、Scene 旁路、电荷泵断开、温控上限过低、功能关闭）。**热重载导致的退出不弹**，否则 WebUI 每次保存都会先弹「退出」、30 秒后又弹「进入」
 - 「进入时上限低于 1.6A」改为本次插电只提示一次，不再每 30 秒重复判定
 - 自检：`Seto_bypass --toast "文字"` 走同一路径弹一条，用于排查

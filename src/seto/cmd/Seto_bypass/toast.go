@@ -58,9 +58,26 @@ func toastCommand(dex, text string) *exec.Cmd {
 	return cmd
 }
 
-// stagedDex 是 dex 的运行时副本位置: /dev 是 tmpfs (755), 所有用户可读, 重启自动消失。
-// 模块目录在 /data/adb 下 (700 root), 切到 uid 1000 的 app_process 读不到原文件。
-const stagedDex = "/dev/seto_toast.dex"
+// dex 的位置。模块目录在 /data/adb 下 (700 root), 切到 uid 1000 的 app_process 读不到,
+// 所以把它放在模块的 system/etc/seto/ 里, 由 Magisk / KSU 开机时 systemless 挂载到
+// /system/etc/seto/ (所有用户可读; 文件本体只在模块里, 卸载模块后挂载消失)。
+// 刚装完还没重启等挂载不存在的情况, 才复制一份到 /dev (tmpfs, 重启清空)。
+const (
+	mountedDex = "/system/etc/seto/seto_toast.dex"
+	moduleDex  = "system/etc/seto/seto_toast.dex" // 相对模块根
+	stagedDex  = "/dev/seto_toast.dex"
+)
+
+// pickDex 返回可用的 dex 路径: 优先挂载路径, 其次把模块里的复制到 staged; 都没有返回 ""。
+func pickDex(mounted, module, staged string) string {
+	if _, err := os.Stat(mounted); err == nil {
+		return mounted
+	}
+	if stageDex(module, staged) {
+		return staged
+	}
+	return ""
+}
 
 // stageDex 把 src 复制到 dst (0644), 源文件不存在或复制失败返回 false。
 func stageDex(src, dst string) bool {

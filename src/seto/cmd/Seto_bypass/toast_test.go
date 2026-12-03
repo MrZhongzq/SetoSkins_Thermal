@@ -118,3 +118,25 @@ func TestStageDex(t *testing.T) {
 		}
 	}
 }
+
+// 优先用 Magisk systemless 挂载出来的 /system/etc/seto/seto_toast.dex (所有用户可读, 卸载模块即消失);
+// 挂载不存在 (刚装完未重启 / 未挂载) 时才复制到 /dev (tmpfs, 重启清空)
+func TestPickDex(t *testing.T) {
+	dir := t.TempDir()
+	mounted, module, staged := dir+"/mounted.dex", dir+"/module.dex", dir+"/staged.dex"
+	if got := pickDex(mounted, module, staged); got != "" {
+		t.Fatalf("nothing available: got %q", got)
+	}
+	os.WriteFile(module, []byte("dex"), 0600)
+	if got := pickDex(mounted, module, staged); got != staged {
+		t.Fatalf("fallback should stage to %q, got %q", staged, got)
+	}
+	os.Remove(staged)
+	os.WriteFile(mounted, []byte("dex"), 0644)
+	if got := pickDex(mounted, module, staged); got != mounted {
+		t.Fatalf("mounted path should win, got %q", got)
+	}
+	if _, err := os.Stat(staged); err == nil {
+		t.Fatal("must not stage a copy when the mounted path exists")
+	}
+}
