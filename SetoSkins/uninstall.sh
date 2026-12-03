@@ -1,3 +1,4 @@
+#!/system/bin/sh
 MODDIR=${0%/*}
 chattr -i /data/vendor/thermal/config
 chattr -i /data/vendor/thermal/config/*
@@ -5,6 +6,8 @@ chmod 777 /data/vendor/thermal/config
 chattr -R -i -a $MODDIR/
 echo 0 >/sys/class/power_supply/battery/input_suspend
 rm -rf /data/adb/post-fs-data.d/post-fs-data.sh
+rm -rf /data/adb/SetoSkins
+rm -rf /data/adb/service.d/seto_restore_config.sh
 echo '0' >/sys/class/qcom-battery/thermal_remove
 echo "50000000" >/sys/class/power_supply/battery/constant_charge_current
 echo "50000000" >/sys/devices/platform/battery/power_supply/battery/fast_charge_current
@@ -15,6 +18,8 @@ echo "50000000" >/sys/firmware/devicetree/base/charger/current_max
 echo "50000000" >/sys/class/power_supply/battery/constant_charge_current_max
 echo "50000000" >/sys/class/power_supply/battery/fast_charge_current
 echo "50000000" >/sys/class/power_supply/battery/current_max
+echo "50000000" >/sys/class/xm_power/charger/charger_thermal/wired_chg_curr 2>/dev/null
+echo "50000000" >/sys/class/xm_power/charger/charger_thermal/wired_chg_curr2 2>/dev/null
 # Cleanup legacy files
 rm -rf /data/adb/magisk/Delta.prop 2>/dev/null
 function restart_mi_thermald() {

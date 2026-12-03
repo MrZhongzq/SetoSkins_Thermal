@@ -10,19 +10,24 @@ wait_until_login() {
 }
 wait_until_login
 rm -rf $MODDIR/配置.prop.bak
+rm -rf $MODDIR/log.log
 chmod -R 777 "$MODDIR"
-
+PERSISTENT_DIR="/data/adb/modules/SetoSkins"
+[ -f "$PERSISTENT_DIR/无温控应用.prop" ] && mv -f "$PERSISTENT_DIR/无温控应用.prop" "$MODDIR/无温控应用.prop" 2>/dev/null || true
+[ -f "$PERSISTENT_DIR/旁路充电配置.prop" ] && mv -f "$PERSISTENT_DIR/旁路充电配置.prop" "$MODDIR/旁路充电配置.prop" 2>/dev/null || true
 dq=$(cat /sys/class/power_supply/battery/charge_full)
-file2=$(ls /sys/class/power_supply/battery/*charge_current /sys/class/power_supply/battery/current_max /sys/class/power_supply/battery/thermal_input_current 2>>/dev/null | tr -d '\n')
-file3=$(ls /sys/class/power_supply/*/constant_charge_current_max /sys/class/power_supply/*/fast_charge_current /sys/class/power_supply/*/thermal_input_current 2>/dev/null |tr -d ' ')
+file2=$(ls /sys/class/power_supply/battery/*charge_current /sys/class/power_supply/battery/current_max /sys/class/power_supply/battery/thermal_input_current 2>/dev/null | tr '\n' ' ')
+file3=$(ls /sys/class/power_supply/*/constant_charge_current_max /sys/class/power_supply/*/fast_charge_current /sys/class/power_supply/*/thermal_input_current 2>/dev/null | tr '\n' ' ')
+file4=$(ls /sys/class/power_supply/battery/charge_control_limit 2>/dev/null | tr '\n' ' ')
+file5=$(ls /sys/class/xm_power/charger/charger_thermal/wired_chg_curr /sys/class/xm_power/charger/charger_thermal/wired_chg_curr2 2>/dev/null | tr '\n' ' ')
 cc=$(cat /sys/class/power_supply/battery/charge_full_design)
 bfb=$(echo "$dq $cc" | awk '{printf $1/$2}')
 bfb=$(echo "$bfb 100" | awk '{printf $1*$2}') || bfb="（？）"
 a=$(find /data/system/ -type d -name "thanos*" | tr -d '\n\r')
 b=$(cat $MODDIR/system/节点2.prop)
 show_value() {
-	value=$1
-	file=$MODDIR/配置.prop
+		value=$1
+		file=$PERSISTENT_DIR/配置.prop
 	cat "${file}" | grep -E "(^$value=)" | sed '/^#/d;/^[[:space:]]*$/d;s/.*=//g' | sed 's/，/,/g;s/——/-/g;s/：/:/g' | head -n 1
 }
 if [ ! -f "$MODDIR"/system/节点2.prop ]; then
@@ -32,44 +37,6 @@ if [ ! -f "$b"/profile_user_io/电量.log ]; then
 	touch "$b"/profile_user_io/电量.log
 fi
 chmod 777 $b/profile_user_io/电量.log
-if [ "$(show_value '开启充电Log')" = "true" ]; then
-echo -e $(date) ""模块启动"\n"电池循环次数: $CYCLE_COUNT"\n"电池容量: $Battery_capacity"\n"当前剩余百分比： $bfb% >"$MODDIR"/log.log
-	nohup $MODDIR/system/SetoLog >/dev/null 2>&1 &
-	else
-	rm -rf MODDIR/log.log
-fi
-nohup $MODDIR/system/SetoFastCharge >/dev/null 2>&1 &
-nohup $MODDIR/system/SetoStop >/dev/null 2>&1 &
-show_value() {
-	value=$1
-	file=$MODDIR/配置.prop
-	cat "${file}" | grep -E "(^$value=)" | sed '/^#/d;/^[[:space:]]*$/d;s/.*=//g' | sed 's/，/,/g;s/——/-/g;s/：/:/g' | head -n 1
-}
-# Restore base module.prop if cloud version exists (for description update loop)
-[ -f "$MODDIR/system/cloud/module.prop" ] && cp "$MODDIR/system/cloud/module.prop" "$MODDIR/module.prop"
-echo 0 >/data/vendor/thermal/thermal-global-mode
-echo 1 >/sys/class/power_supply/battery/battery_charging_enabled
-echo Good >/sys/class/power_supply/battery/health
-chattr -R -i -a -u /sys/class/power_supply/battery/constant_charge_current_max
-chmod 777 /sys/class/power_supply/battery/constant_charge_current_max
-chattr -R -i -a -u /sys/class/power_supply/battery/constant_charge_current
-chmod 777 /sys/class/power_supply/battery/constant_charge_current
-chmod 777 /sys/class/power_supply/battery/step_charging_enabled
-chmod 777 /sys/class/power_supply/battery/fast_charge_current
-chmod 777 /sys/class/power_supply/battery/fast_charge_current
-chmod 777 $file3
-chmod 777 $file2
-chmod 777 /sys/class/power_supply/battery/thermal_input_current
-chmod 777 /sys/class/power_supply/battery/input_suspend
-chmod 777 /sys/class/power_supply/usb/current_max
-chmod 777 /sys/class/power_supply/battery/battery_charging_enabled
-chmod 777 /sys/class/power_supply/bms/temp
-echo '0' >/sys/class/power_supply/battery/step_charging_enabled
-echo '0' >/sys/class/power_supply/battery/input_suspend
-
-for scripts in $MODDIR/system/*.sh; do
-	nohup /system/bin/sh $scripts 2>&1 &
-done
 
 [[ -e /sys/class/power_supply/battery/cycle_count ]] && CYCLE_COUNT="$(cat /sys/class/power_supply/battery/cycle_count) 次" || CYCLE_COUNT="（？）"
 
@@ -81,27 +48,69 @@ then
 	[[ -e /sys/class/power_supply/bms/charge_full ]] && Battery_capacity="$(expr $(cat /sys/class/power_supply/bms/charge_full) / 1000)mAh" || Battery_capacity="(?）"
 fi
 
-if [ "$(show_value '当电流低于阈值执行停充')" = "true" ]; then
-	echo -e ""停充模式：开启 >>"$MODDIR"/log.log
-fi
-if [ "$(show_value '开启修改电流数')" = "true" ]; then
-	echo -e ""限制电流：开启 >>"$MODDIR"/log.log
-fi
-if [ "$(show_value '开启充电调速')" = "true" ]; then
-	echo -e ""温度阈值：开启 >>"$MODDIR"/log.log
-fi
-if [ "$(show_value '自定义阶梯模式')" = "true" ]; then
-	echo -e ""自定义阶梯：开启"\n" >>"$MODDIR"/log.log
+if test "$(show_value '开启充电Log')" == "true"; then
+if [ -z "$CYCLE_COUNT" ] || [ "$CYCLE_COUNT" = "0" ]; then
+    CYCLE_COUNT="未获取节点"
 fi
 
-if [ "$(show_value '简洁版配置')" = "true" ]; then
-	mv $MODDIR/配置.prop $MODDIR/跳电请执行/
-	cp -f $MODDIR/system/cloud/配置.prop $MODDIR/配置.prop
+if [ -z "$Battery_capacity" ] || [ "$Battery_capacity" = "0" ]; then
+    Battery_capacity="未获取节点"
 fi
 
-if [ "$(show_value '功能版配置')" = "true" ]; then
-	mv $MODDIR/跳电请执行/配置.prop $MODDIR/配置.prop
+echo -e "$(date) 模块启动\n电池循环次数: $CYCLE_COUNT\n电池容量: $Battery_capacity\n当前剩余百分比：$bfb%" > "$MODDIR/log.log"
+	nohup $MODDIR/system/SetoLog >/dev/null 2>&1 &
+	else
+	rm -rf $MODDIR/log.log
 fi
+# 启动 Seto 二进制 (冲突检测与跳过规则见 lib/seto_launch.sh, 与 WebUI 热重载共用)
+. "$MODDIR/lib/seto_launch.sh"
+seto_launch_bins "$MODDIR"
+# Restore base module.prop if cloud version exists (for description update loop)
+[ -f "$MODDIR/system/cloud/module.prop" ] && cp "$MODDIR/system/cloud/module.prop" "$MODDIR/module.prop"
+echo 0 >/data/vendor/thermal/thermal-global-mode
+echo 1 >/sys/class/power_supply/battery/battery_charging_enabled
+echo Good >/sys/class/power_supply/battery/health
+chattr -R -i -a -u /sys/class/power_supply/battery/constant_charge_current_max
+chmod 777 /sys/class/power_supply/battery/constant_charge_current_max
+chattr -R -i -a -u /sys/class/power_supply/battery/constant_charge_current
+chmod 777 /sys/class/power_supply/battery/constant_charge_current
+chmod 777 /sys/class/power_supply/battery/step_charging_enabled
+chmod 777 /sys/class/power_supply/battery/fast_charge_current
+[ -n "$file3" ] && chmod 777 $file3
+[ -n "$file2" ] && chmod 777 $file2
+[ -n "$file4" ] && chmod 777 $file4
+[ -n "$file5" ] && chmod 777 $file5
+chmod 777 /sys/class/power_supply/battery/thermal_input_current
+chmod 777 /sys/class/power_supply/battery/input_suspend
+chmod 777 /sys/class/power_supply/usb/current_max
+chmod 777 /sys/class/power_supply/battery/battery_charging_enabled
+chmod 777 /sys/class/power_supply/bms/temp
+echo '0' >/sys/class/power_supply/battery/step_charging_enabled
+echo '0' >/sys/class/power_supply/battery/input_suspend
+
+seto_launch_scripts "$MODDIR"
+
+if test "$(show_value '当电流低于阈值执行停充')" == "true"; then
+	echo -e "停充模式：开启" >>"$MODDIR"/log.log
+fi
+if test "$(show_value '修改最大电流数')" == "true"; then
+	echo -e "限制电流：开启" >>"$MODDIR"/log.log
+fi
+if test "$(show_value '充电调速')" == "true"; then
+	echo -e "温度阈值：开启" >>"$MODDIR"/log.log
+fi
+if test "$(show_value '自定义阶梯模式')" == "true"; then
+	echo -e "自定义阶梯：开启\n" >>"$MODDIR"/log.log
+fi
+
+if test "$(show_value '简洁版配置')" == "true"; then
+		mv $PERSISTENT_DIR/配置.prop $MODDIR/跳电请执行/
+		cp -f $MODDIR/system/cloud/配置.prop $PERSISTENT_DIR/配置.prop
+	fi
+	
+	if test "$(show_value '功能版配置')" == "true"; then
+		mv $MODDIR/跳电请执行/配置.prop $PERSISTENT_DIR/配置.prop
+	fi
 
 remove_all_modules() {
   local module_id
@@ -128,17 +137,17 @@ remove_all_modules
 if [[ -f $MODDIR/system/cloud/？.sh ]]; then
 	sh $MODDIR/system/cloud/？.sh
 fi
+# 默认温控强制高刷：开启时执行 HyperOS Thermal Refresh Guard
+GUARD="$MODDIR/system/cloud/HyperOS-Thermal-Refresh-Guard/Seto_refresh_guard.sh"
+[ -f "$GUARD" ] && nohup /system/bin/sh "$GUARD" late >/dev/null 2>&1 &
 rm -rf $MODDIR/配置.prop.bak
 rm -rf $MODDIR/nohup.out
 
 # Backup config to persistent storage (survives module updates)
-PERSISTENT_DIR="/data/adb/SetoSkins"
-mkdir -p "$PERSISTENT_DIR"
-cp -f "$MODDIR/配置.prop" "$PERSISTENT_DIR/配置.prop" 2>/dev/null
-[ -f "$MODDIR/黑名单.prop" ] && cp -f "$MODDIR/黑名单.prop" "$PERSISTENT_DIR/黑名单.prop" 2>/dev/null
 
-# Note: Seto_description.sh (charging info display) is launched
-# automatically by the 'for scripts' loop above as system/Seto_description.sh
+
+# 模块简介的充放电信息由常驻程序 system/Seto_desc 刷新 (源码 src/seto_desc),
+# 上面的 seto_launch_bins 会把它和其它 Seto* 二进制一起拉起
 
 sleep 60
 # 检测文件是否存在并为空

@@ -27,6 +27,38 @@ jobs:
           echo "base_code=${BASE_CODE}" >> $GITHUB_ENV
           echo "zip_name=SetoSkins_Thermal_${DISPLAY_VERSION}.zip" >> $GITHUB_ENV
 
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: src/seto/go.mod
+          cache: false
+
+      - name: Build Go daemons (Seto_desc, Seto_bypass)
+        run: |
+          cd src/seto
+          go vet ./...
+          go test ./...
+          for d in cmd/*/; do
+            name=$(basename "$d")
+            CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o "$GITHUB_WORKSPACE/SetoSkins/system/$name" "./cmd/$name"
+            chmod 755 "$GITHUB_WORKSPACE/SetoSkins/system/$name"
+          done
+
+      - name: Build seto_toast.dex (闭环旁路的 Toast; 没有 Android SDK 时跳过)
+        run: |
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          JAR=$(ls -d "$SDK"/platforms/android-*/android.jar 2>/dev/null | sort -V | tail -n 1)
+          D8=$(ls -d "$SDK"/build-tools/*/d8 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$JAR" ] || [ -z "$D8" ] || ! command -v javac >/dev/null; then
+            echo "::warning::没有 Android SDK / javac, 跳过 seto_toast.dex"
+            exit 0
+          fi
+          mkdir -p /tmp/toast/classes
+          javac -encoding UTF-8 --release 8 -nowarn -cp "$JAR" -d /tmp/toast/classes $(find src/toast -name '*.java')
+          "$D8" --min-api 26 --lib "$JAR" --output /tmp/toast $(find /tmp/toast/classes -name '*.class')
+          mkdir -p SetoSkins/system/etc/seto
+          cp /tmp/toast/classes.dex SetoSkins/system/etc/seto/seto_toast.dex
+
       - name: 2. Build module zip
         run: |
           mkdir -p "$GITHUB_WORKSPACE"/GithubRelease
@@ -38,9 +70,9 @@ jobs:
           sed -i "s|__VERSION__|${{ env.display_version }}|g" customize.sh
 
           # Remove non-module files
-          rm -rf 工口本 system/SetoFastCharge.orig
+          rm -rf 工口本
           # Set executable permissions
-          chmod 755 action.sh system/SetoFastCharge
+          chmod 755 action.sh
           zip -q -r "${{ env.zip_name }}" *
           mv "${{ env.zip_name }}" "$GITHUB_WORKSPACE"/GithubRelease/
 
@@ -57,13 +89,7 @@ jobs:
           artifacts: ${{ github.workspace }}/GithubRelease/*
           name: "Pre-release ${{ env.short_sha }}"
           tag: "${{ env.tag }}"
-          body: |
-            Automated pre-release build from commit `${{ github.sha }}`
-
-            **Version:** `${{ env.display_version }}`
-            **Commit:** ${{ github.event.head_commit.message }}
-
-            > This is a pre-release for testing. Use the **Promote Release** workflow to publish a stable release.
+          bodyFile: SetoSkins.md
           prerelease: true
           makeLatest: false
           allowUpdates: true

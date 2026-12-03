@@ -1,0 +1,273 @@
+package main
+
+import "time"
+
+// 控制参数, 依据 2026-12-04 真机实测 (见 docs/superpowers/specs/2026-12-04-seto-bypass-design.md)
+const (
+	enterSamples      = 3       // 连续满足几次才进入
+	cpOnMA            = 300     // 电荷泵电流之和大于它才算直充
+	cpOffMA           = 100     // 小于等于它算电荷泵掉线
+	deadbandUA        = 150000  // 电池电流死区 ±150mA
+	stepUA            = 200000  // 每轮调整步长
+	initTargetUA      = 2000000 // 进入时的初始目标
+	floorUA           = 1600000 // 初始下限: 再低会掉出电荷泵直充 (1:1 实测临界在 1.0~1.5A)
+	floorBumpUA       = 400000  // 自适应下限每次抬高
+	cpDropSamples     = 2       // 调低后几轮内电荷泵掉线几次就抬下限
+	cpGoneExitSamples = 3       // 目标已在上限仍掉线几次就退出
+	extMismatchRounds = 2       // 读回连续几轮不一致算外部改写
+
+	activeInterval = 3 * time.Second
+	idleInterval   = 10 * time.Second
+)
+
+// Sample 是一轮采样。BattUA 已按 minus 换算: 正为给电池充电, 负为电池放电。
+type Sample struct {
+	Online      bool
+	RealType    string
+	CPMA        int64 // 主 + 副电荷泵输入电流
+	FCC         int64 // constant_charge_current 读回值
+	CCL         int   // charge_control_limit
+	TempDeci    int
+	SOC         int
+	BattUA      int64
+	SceneBypass bool // Scene 的旁路在工作
+}
+
+// Action 是控制器要求 I/O 层做的事。
+// Enter: 记录原 FCC/权限、chmod、写状态文件与标志, 然后写 FCC。
+// Exit: 写 FCC (恢复值), 恢复权限, 删除状态文件与标志。
+// Reason 非空时写日志。
+type Action struct {
+	Write  bool
+	FCC    int64
+	Enter  bool
+	FCC0   int64 // Enter 时: 进入前的 FCC, 写进状态文件供异常恢复
+	Exit   bool
+	Reason string
+}
+
+type direction int
+
+const (
+	dirNone direction = iota
+	dirDown
+	dirUp
+)
+
+// Controller 是闭环旁路的状态机, 不做任何 I/O。
+type Controller struct {
+	cfg Config
+
+	eligibleRun int
+	blocked     bool // 本次插电不再进入 (floor_over_cap / cap_below_floor)
+
+	active      bool
+	fcc0, cap   int64
+	floor       int64
+	target      int64
+	lastWritten int64
+	justWrote   bool // 上一轮写过 FCC: 本轮读回可能还是旧值
+	mismatch    int
+	lastCCL     int
+	levelMoved  bool // 档位变了, 等第一个不是我们写的读回值当新上限
+	lastDir     direction
+	round       int // 旁路中的轮数
+	downRound   int // 最近一次调低是第几轮
+	cpLow       int
+}
+
+func NewController(cfg Config) *Controller { return &Controller{cfg: cfg} }
+
+func (c *Controller) SetConfig(cfg Config) { c.cfg = cfg }
+func (c *Controller) Active() bool         { return c.active }
+
+func (c *Controller) Interval() time.Duration {
+	if c.active {
+		return activeInterval
+	}
+	return idleInterval
+}
+
+func (c *Controller) usable() bool { return c.cfg.Enabled && !c.cfg.LegacyOn }
+
+func (c *Controller) eligible(s Sample) bool {
+	return c.usable() && !c.blocked && s.Online && s.RealType == "PD_PPS" && s.CPMA > cpOnMA &&
+		s.TempDeci >= c.cfg.EnterDeci && s.SOC >= c.cfg.MinSOC && !s.SceneBypass
+}
+
+func (c *Controller) Step(s Sample) Action {
+	if !s.Online {
+		c.blocked = false
+	}
+	if !c.active {
+		return c.stepIdle(s)
+	}
+	return c.stepActive(s)
+}
+
+func (c *Controller) stepIdle(s Sample) Action {
+	if !c.eligible(s) {
+		c.eligibleRun = 0
+		return Action{}
+	}
+	c.eligibleRun++
+	if c.eligibleRun < enterSamples {
+		return Action{}
+	}
+	c.eligibleRun = 0
+	if s.FCC <= 0 {
+		return Action{} // 读失败: 这一轮不算, 下一轮重新判定
+	}
+	if s.FCC < floorUA {
+		// 本次插电不再反复判定, 否则每 30 秒一条日志 / 一个 Toast
+		c.blocked = true
+		return Action{Reason: "cap_below_floor_on_enter"}
+	}
+	c.active = true
+	c.fcc0, c.cap, c.floor = s.FCC, s.FCC, floorUA
+	c.target = clamp(initTargetUA, c.floor, c.cap)
+	c.lastCCL = s.CCL
+	c.mismatch, c.cpLow, c.lastDir, c.levelMoved, c.round = 0, 0, dirNone, false, 0
+	return c.write(Action{Enter: true, FCC0: s.FCC, Reason: "enter"})
+}
+
+func (c *Controller) stepActive(s Sample) Action {
+	wasJust := c.justWrote
+	c.justWrote = false
+	c.round++
+
+	// 退出条件, 按顺序
+	switch {
+	case !c.usable():
+		return c.exit("config", false)
+	case !s.Online:
+		return c.exit("unplugged", false)
+	case s.RealType != "PD_PPS":
+		return c.exit("not_pps", false)
+	case s.SOC < c.cfg.MinSOC:
+		return c.exit("low_soc", false)
+	case s.SceneBypass:
+		return c.exit("scene", false)
+	case s.TempDeci < c.cfg.EnterDeci-10:
+		return c.exit("cooled", false)
+	}
+
+	if s.CPMA <= cpOffMA {
+		c.cpLow++
+	} else {
+		c.cpLow = 0
+	}
+	if c.cpLow >= cpGoneExitSamples && c.target == c.cap {
+		return c.exit("cp_gone", false)
+	}
+
+	// 外部改写: 读回不是我们写的值。刚写入那一轮读回可能还是旧值, 不判定;
+	// 读失败 (sysfs 返回 0) 不判定, 否则 cap 会变成 0。
+	// 档位变化本身不说明上限是多少 (实测换档时 FCC 读回常常不变), 只是让下一个
+	// 外来读回值立即生效, 不必再等 extMismatchRounds 轮。
+	if s.CCL != c.lastCCL {
+		c.levelMoved = true
+		c.lastCCL = s.CCL
+	}
+	external := false
+	if !wasJust && s.FCC > 0 {
+		if s.FCC != c.lastWritten {
+			c.mismatch++
+		} else {
+			c.mismatch = 0
+		}
+		if c.mismatch >= extMismatchRounds || (c.levelMoved && c.mismatch > 0) {
+			external = true
+			c.levelMoved = false
+		}
+	}
+	reason := ""
+	if external {
+		c.mismatch = 0
+		if s.FCC < c.cap {
+			c.cap = s.FCC
+		}
+		if c.cap < c.floor {
+			return c.exit("cap_below_floor", true)
+		}
+		c.lastWritten = s.FCC // 让下面重新写回我们的目标
+		reason = "external"
+	}
+
+	// 自适应下限: 是我们刚调低导致掉出直充 (调低后 cpDropSamples 轮内)
+	if c.cpLow >= cpDropSamples && c.lastDir == dirDown && c.round-c.downRound <= cpDropSamples {
+		c.floor = c.target + floorBumpUA
+		if c.floor > c.cap {
+			return c.exit("floor_over_cap", true)
+		}
+		c.target = c.floor
+		c.cpLow = 0
+		c.lastDir = dirUp
+		return c.write(Action{Reason: "floor_raised"})
+	}
+
+	// 闭环调节
+	switch {
+	case s.BattUA > deadbandUA:
+		c.target -= stepUA
+	case s.BattUA < -deadbandUA:
+		c.target += stepUA
+	}
+	c.target = clamp(c.target, c.floor, c.cap)
+	if c.target != c.lastWritten {
+		if c.target < c.lastWritten {
+			c.lastDir = dirDown
+			c.downRound = c.round
+		} else {
+			c.lastDir = dirUp
+		}
+		return c.write(Action{Reason: reason})
+	}
+	return Action{Reason: reason}
+}
+
+// Exit 强制退出旁路 (收到 SIGTERM 等), 返回恢复用的 Action; 不在旁路中时返回空 Action。
+func (c *Controller) Exit(reason string) Action {
+	if !c.active {
+		return Action{}
+	}
+	return c.exit(reason, false)
+}
+
+// AbortEnter: I/O 层没能完成进入 (状态文件写不进去), 当作没进入, 本次插电不再尝试。
+func (c *Controller) AbortEnter() {
+	c.active = false
+	c.eligibleRun = 0
+	c.blocked = true
+}
+
+func (c *Controller) write(a Action) Action {
+	a.Write = true
+	a.FCC = c.target
+	c.lastWritten = c.target
+	c.justWrote = true
+	return a
+}
+
+func (c *Controller) exit(reason string, block bool) Action {
+	restore := c.fcc0
+	if c.cap > 0 && c.cap < restore {
+		restore = c.cap
+	}
+	c.active = false
+	c.eligibleRun = 0
+	if block {
+		c.blocked = true
+	}
+	return Action{Exit: true, Write: true, FCC: restore, Reason: reason}
+}
+
+func clamp(v, lo, hi int64) int64 {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}

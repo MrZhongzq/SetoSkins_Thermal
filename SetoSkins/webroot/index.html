@@ -169,6 +169,29 @@ body {
   background: rgba(0,0,0,0.15);
 }
 .sub-item .name { font-size: 13px; }
+.app-list-textarea {
+  width: 100%;
+  min-height: 100px;
+  background: var(--surface2);
+  color: var(--on-surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 13px;
+  font-family: monospace;
+  outline: none;
+  resize: vertical;
+  margin: 8px 16px 12px;
+  line-height: 1.6;
+}
+.app-list-textarea:focus { border-color: var(--primary); }
+.app-list-textarea::placeholder { color: var(--on-surface-dim); }
+.number-tip {
+  font-size: 11px;
+  color: var(--on-surface-dim);
+  margin-top: 2px;
+  line-height: 1.3;
+}
 .save-bar {
   position: fixed;
   bottom: 0;
@@ -248,12 +271,60 @@ body {
   margin-left: 6px;
   vertical-align: middle;
 }
+.tabs { display: flex; gap: 8px; padding: 0 16px 8px; }
+.tab {
+  flex: 1; padding: 8px 0; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--on-surface-dim); font-size: 14px; cursor: pointer;
+}
+.tab.active { color: var(--on-surface); border-color: var(--primary); }
+#sideContainer.hidden, #configContainer.hidden { display: none; }
+.pc-row { display: flex; gap: 8px; align-items: center; padding: 6px 16px; }
+.pc-row .number-input { flex: 1; min-width: 0; width: auto; }
+.pc-row .number-input.pkg { flex: 2; text-align: left; }
+.pc-row .number-input.bad { border-color: var(--error); }
+.pc-del { background: none; border: none; color: var(--error); font-size: 18px; padding: 0 4px; cursor: pointer; }
+.pc-add { margin: 6px 16px 12px; background: none; border: 1px dashed var(--border); color: var(--on-surface-dim);
+  border-radius: 8px; padding: 6px; width: calc(100% - 32px); cursor: pointer; }
+.side-desc { color: var(--on-surface-dim); font-size: 12px; padding: 0 16px 8px; line-height: 1.5; }
+.side-textarea { margin: 0 16px 12px; width: calc(100% - 32px); }
+.dialog-overlay {
+  position: fixed; inset: 0; z-index: 300;
+  background: rgba(0, 0, 0, 0.6);
+  display: flex; align-items: center; justify-content: center; padding: 16px;
+}
+.dialog-overlay.hidden { display: none; }
+.dialog {
+  background: var(--surface); color: var(--on-surface);
+  border: 1px solid var(--border); border-radius: 12px;
+  width: 100%; max-width: 420px; padding: 18px 16px 14px;
+}
+.dialog-title { font-size: 16px; font-weight: 600; margin-bottom: 10px; }
+.conflict-list { list-style: none; margin: 0 0 14px; padding: 0; }
+.conflict-list li {
+  border-left: 3px solid var(--error); padding: 6px 10px; margin-bottom: 8px;
+  font-size: 13px; line-height: 1.5; background: var(--surface2); border-radius: 4px;
+}
+.conflict-list li.warn { border-left-color: var(--warning); }
+.config-item.locked { opacity: 0.45; }
+.conflict-keys { color: var(--on-surface-dim); font-size: 12px; margin-top: 2px; }
+.dialog-actions { display: flex; gap: 10px; }
+.dialog-actions .btn { flex: 1; }
 </style>
 </head>
 <body>
 
 <div class="loading hidden" id="loading"><div class="spinner"></div></div>
 <div class="toast" id="toast"></div>
+<div class="dialog-overlay hidden" id="conflictDialog">
+  <div class="dialog">
+    <div class="dialog-title" data-i18n="conflict.title">Some options will be ignored</div>
+    <ul class="conflict-list" id="conflictList"></ul>
+    <div class="dialog-actions">
+      <button class="btn btn-secondary" id="conflictBack" data-i18n="btn.back">Back</button>
+      <button class="btn btn-primary" id="conflictSave" data-i18n="btn.save_anyway">Save anyway</button>
+    </div>
+  </div>
+</div>
 
 <div class="header">
   <h1 id="h-title">Seto Thermal</h1>
@@ -269,13 +340,22 @@ body {
   <div class="status-item"><div class="label" data-i18n="status.state">State</div><div class="value" id="st-status">--</div></div>
 </div>
 
+<div class="tabs">
+  <button class="tab active" id="tabConfig" data-i18n="tab.config" onclick="showTab('config')">Config</button>
+  <button class="tab" id="tabSide" data-i18n="tab.side" onclick="showTab('side')">More</button>
+</div>
+
 <div id="configContainer"></div>
+<div id="sideContainer" class="hidden"></div>
 
 <div class="save-bar">
   <button class="btn btn-secondary" onclick="loadConfig()" data-i18n="btn.reload">Reload</button>
   <button class="btn btn-primary" onclick="saveAndApply()" data-i18n="btn.save">Save & Apply</button>
 </div>
 
+<script src="js/config.js"></script>
+<script src="js/schema.js"></script>
+<script src="js/sidefiles.js"></script>
 <script>
 // ==================== i18n ====================
 const LANGS = {
@@ -292,6 +372,68 @@ const LANGS = {
     "msg.save_fail": "Failed to save config",
     "msg.loading": "Loading...",
     "msg.no_config": "Config file not found",
+    "bypass.闭环旁路": "Closed-loop Bypass",
+    "bypass.闭环旁路.tip": "Power the phone straight from the charger above the set battery temperature (charge-pump fast charging only). Cannot be on together with Global / Per-App Bypass.",
+    "bypass.闭环旁路温度": "Closed-loop Bypass Start Temp (°C)",
+    "bypass.闭环旁路温度.tip": "Leaves bypass 1°C below this. Decimals allowed",
+    "bypass.闭环旁路最低电量": "Closed-loop Bypass Min Battery (%)",
+    "conflict.bypass_mode_conflict": "Closed-loop Bypass cannot be on together with Global / Per-App Bypass. Turn one of them off.",
+    "side.bypass_scene_hint": "Turn off the bypass feature in Scene or similar tools",
+    "tab.config": "Config",
+    "tab.side": "More settings",
+    "side.bypass": "Bypass Charging",
+    "side.bypass.desc": "旁路充电配置.prop",
+    "side.bypass_list": "Bypass Charging Apps",
+    "side.bypass_list.desc": "One package name per line.",
+    "side.app_current": "Per-App Current Limit",
+    "side.app_current.desc": "Package name and current (uA). Takes effect when Per-App Charging is on.",
+    "side.no_thermal": "No-Thermal App List",
+    "side.no_thermal.desc": "One package name per line. Takes effect when Per-App No Thermal is on.",
+    "side.add_row": "+ Add app",
+    "side.bad_pkg": "Invalid package name",
+    "side.bad_current": "Current must be a positive integer",
+    "side.fix_errors": "Fix the highlighted rows first",
+    "bypass.全局旁路": "Global Bypass",
+    "bypass.全局到达温度": "Global Start Temp (°C)",
+    "bypass.全局到达温度.tip": "Decimals allowed",
+    "bypass.全局恢复温度": "Global Resume Temp (°C)",
+    "bypass.全局恢复温度.tip": "Decimals allowed",
+    "bypass.分应用旁路": "Per-App Bypass",
+    "bypass.应用到达温度": "App Start Temp (°C)",
+    "bypass.应用到达温度.tip": "Integer only",
+    "bypass.应用恢复温度": "App Resume Temp (°C)",
+    "bypass.应用恢复温度.tip": "Integer only",
+    "bypass.最大电流数": "Max Current (uA)",
+    "bypass.最大电流数.tip": "22A = 22000000",
+    "bypass.电量达到以下时关闭旁路充电": "Stop Bypass Below (%)",
+    "cfg.还原均衡模式温控": "Restore Balanced Thermal",
+    "cfg.还原均衡模式温控.desc": "Restore only the system's original balanced mode thermal config.",
+    "cfg.系统均衡式性能温控": "System Balanced → Performance Thermal",
+    "cfg.系统均衡式性能温控.desc": "System balanced mode uses the original performance thermal; performance mode has none.",
+    "cfg.游戏均衡式性能温控": "Game Balanced → Performance Thermal",
+    "cfg.游戏均衡式性能温控.desc": "Balanced mode in games uses the original performance thermal; performance mode has none.",
+    "cfg.默认温控强制高刷": "Keep High Refresh Rate",
+    "cfg.默认温控强制高刷.desc": "Use together with the restore options above.",
+    "cfg.充电调速": "Temp-based Speed Control",
+    "cfg.充电调速.desc": "Auto-limit current when temperature reaches thresholds.",
+    "cfg.息屏限制电流": "Screen Off Current (uA)",
+    "cfg.无温控应用": "Per-App No Thermal",
+    "cfg.无温控应用.desc": "Disable thermal for listed foreground apps.",
+    "cfg.黑白名单": "List Mode",
+    "cfg.黑白名单.desc": "How the app list below is applied.",
+    "cfg.无温控应用列表": "App List",
+    "cfg.无温控应用列表.tip": "One package name per line",
+    "opt.黑名单": "Blacklist",
+    "opt.白名单": "Whitelist",
+    "badge.reboot": "Reboot",
+    "conflict.title": "Check before saving",
+    "conflict.thermal_with_empty_mount": "Thermal restore options are all ignored while Empty Thermal Mount is on.",
+    "conflict.thermal_restore_multi": "Only one thermal restore option may be on. The only allowed pair is Game Balanced → Performance plus Restore Performance or Restore Balanced.",
+    "conflict.charge_conflict": "With two or more charge-control/bypass switches on, the charge control programs are not started.",
+    "conflict.jump_fix_with_empty_mount": "Turn off Empty Thermal Mount when using Voltage Jump Fix.",
+    "conflict.jump_fix_overrides_restore": "Voltage Jump Fix applies its own config to every thermal profile, overriding what the restore options restored.",
+    "btn.save_anyway": "Save anyway",
+    "btn.back": "Back",
     "state.charging": "Charging",
     "state.discharging": "Discharging",
     "state.full": "Full",
@@ -305,6 +447,7 @@ const LANGS = {
     "sec.app_charge": "Per-App Charging",
     "sec.charge_stop": "Charge Stop Control",
     "sec.thermal_opts": "Thermal Options",
+    "sec.app_thermal": "Per-App Thermal Control",
     "sec.miui": "MIUI/HyperOS",
     "sec.other": "Other",
     "cfg.简洁版配置": "Simple Config Mode",
@@ -315,19 +458,16 @@ const LANGS = {
     "cfg.开启充电Log.desc": "Low-power C++ charging log, viewable in module root.",
     "cfg.温控空文件挂载": "Empty Thermal File Mount",
     "cfg.温控空文件挂载.desc": "Deeper thermal removal. Enable if brightness drops or charging slows.",
-    "cfg.快充模式": "Fast Charge Mode",
-    "cfg.快充模式.desc": "Spoofs battery temp to bypass limits. DANGEROUS: may damage battery!",
-    "cfg.快充模式.warn": "DANGER",
     "cfg.还原性能模式温控": "Restore Performance Thermal",
     "cfg.还原性能模式温控.desc": "Restore original performance mode thermal config.",
     "cfg.均衡式性能温控": "Balanced Performance Thermal",
     "cfg.均衡式性能温控.desc": "Use performance thermal in balanced mode, no thermal in performance mode.",
     "cfg.跳电修复模式": "Voltage Jump Fix",
     "cfg.跳电修复模式.desc": "Fix battery voltage jumps on Xiaomi. Disable empty thermal mount when enabled.",
-    "cfg.开启修改电流数": "Modify Max Current",
-    "cfg.开启修改电流数.desc": "Set max charging current limit.",
+    "cfg.修改最大电流数": "Modify Max Current",
+    "cfg.修改最大电流数.desc": "Set max charging current limit.",
     "cfg.最大电流数": "Max Current (uA)",
-    "cfg.最大电流数.desc": "e.g. 22000000 = 22A = 22000mA",
+    "cfg.最大电流数.tip": "e.g. 22000000 = 22A = 22000mA",
     "cfg.开启充电调速": "Temp-based Speed Control",
     "cfg.开启充电调速.desc": "Auto-limit current when temperature reaches thresholds.",
     "cfg.一限温度阈值": "Tier 1 Temp Threshold (C)",
@@ -350,7 +490,7 @@ const LANGS = {
     "cfg.亮屏限制电流": "Screen On Current (uA)",
     "cfg.锁屏限制电流": "Screen Off Current (uA)",
     "cfg.分应用调速": "Per-App Speed Control",
-    "cfg.分应用调速.desc": "Limit current based on foreground app. Config in blocklist.",
+    "cfg.分应用调速.desc": "Limit current based on foreground app.",
     "cfg.当电流低于阈值执行停充": "Stop Charge at Threshold",
     "cfg.当电流低于阈值执行停充.desc": "Stop charging when current drops below threshold.",
     "cfg.电量多少检测阈值": "Battery % to Start Check",
@@ -369,7 +509,11 @@ const LANGS = {
     "cfg.关闭锁游戏分辨率（记得游戏加速选高质量）": "Disable Game Resolution Lock",
     "cfg.关闭锁游戏分辨率（记得游戏加速选高质量）.desc": "Unlock full resolution in games. Set Game Turbo to High Quality.",
     "cfg.加快部分游戏启动速度": "Speed Up Game Launch",
-    "cfg.加快部分游戏启动速度.desc": "Faster game startup. May not work on all devices."
+    "cfg.加快部分游戏启动速度.desc": "Faster game startup. May not work on all devices.",
+    "cfg.指定应用无温控": "Per-App No Thermal",
+    "cfg.指定应用无温控.desc": "Disable thermal for specific foreground apps.",
+    "cfg.无温控应用.tip": "One package name per line",
+    "cfg.无温控应用.placeholder": "com.example.app"
   },
   "zh-CN": {
     name: "简体中文",
@@ -384,6 +528,68 @@ const LANGS = {
     "msg.save_fail": "保存配置失败",
     "msg.loading": "加载中...",
     "msg.no_config": "未找到配置文件",
+    "bypass.闭环旁路": "闭环旁路",
+    "bypass.闭环旁路.tip": "电池温度达到设定值时让充电器直接给手机供电，电池不进不出（仅电荷泵直充）。不能和全局旁路、分应用旁路同时开启",
+    "bypass.闭环旁路温度": "闭环旁路进入温度 (°C)",
+    "bypass.闭环旁路温度.tip": "低于此温度 1°C 时退出，可填小数",
+    "bypass.闭环旁路最低电量": "闭环旁路最低电量 (%)",
+    "conflict.bypass_mode_conflict": "闭环旁路不能和全局旁路、分应用旁路同时开启，请关闭其中一边。",
+    "side.bypass_scene_hint": "请在 Scene 等工具里关闭旁路功能",
+    "tab.config": "主要配置",
+    "tab.side": "附属配置",
+    "side.bypass": "旁路充电",
+    "side.bypass.desc": "旁路充电配置.prop。分应用旁路不开时使用全局旁路配置。",
+    "side.bypass_list": "旁路充电名单",
+    "side.bypass_list.desc": "每行一个包名。",
+    "side.app_current": "分应用调速",
+    "side.app_current.desc": "包名 + 限制电流 (uA)。需在主要配置里开启「分应用调速」。",
+    "side.no_thermal": "无温控应用名单",
+    "side.no_thermal.desc": "每行一个包名。需在主要配置里开启「指定应用无温控」。",
+    "side.add_row": "+ 添加应用",
+    "side.bad_pkg": "包名格式不正确",
+    "side.bad_current": "电流必须是正整数",
+    "side.fix_errors": "请先修正标红的行",
+    "bypass.全局旁路": "全局旁路",
+    "bypass.全局到达温度": "全局到达温度 (°C)",
+    "bypass.全局到达温度.tip": "可填小数",
+    "bypass.全局恢复温度": "全局恢复温度 (°C)",
+    "bypass.全局恢复温度.tip": "可填小数",
+    "bypass.分应用旁路": "分应用旁路",
+    "bypass.应用到达温度": "应用到达温度 (°C)",
+    "bypass.应用到达温度.tip": "只能填整数",
+    "bypass.应用恢复温度": "应用恢复温度 (°C)",
+    "bypass.应用恢复温度.tip": "只能填整数",
+    "bypass.最大电流数": "最大电流数 (uA)",
+    "bypass.最大电流数.tip": "22A＝22000000",
+    "bypass.电量达到以下时关闭旁路充电": "电量低于此值时关闭旁路 (%)",
+    "cfg.还原均衡模式温控": "还原均衡模式温控",
+    "cfg.还原均衡模式温控.desc": "仅还原系统原有的均衡模式温控。",
+    "cfg.系统均衡式性能温控": "系统均衡式性能温控",
+    "cfg.系统均衡式性能温控.desc": "系统的均衡模式改用性能模式原有温控，性能模式无温控。",
+    "cfg.游戏均衡式性能温控": "游戏均衡式性能温控",
+    "cfg.游戏均衡式性能温控.desc": "游戏中的均衡模式改用性能模式原有温控，性能模式无温控。",
+    "cfg.默认温控强制高刷": "默认温控强制高刷",
+    "cfg.默认温控强制高刷.desc": "搭配上面的还原温控选项使用。",
+    "cfg.充电调速": "充电调速",
+    "cfg.充电调速.desc": "温度到达阈值时自动限制电流。",
+    "cfg.息屏限制电流": "息屏限制电流 (uA)",
+    "cfg.无温控应用": "指定应用无温控",
+    "cfg.无温控应用.desc": "按名单对前台应用关闭温控。",
+    "cfg.黑白名单": "名单模式",
+    "cfg.黑白名单.desc": "下方应用名单的生效方式。",
+    "cfg.无温控应用列表": "应用名单",
+    "cfg.无温控应用列表.tip": "每行一个包名",
+    "opt.黑名单": "黑名单",
+    "opt.白名单": "白名单",
+    "badge.reboot": "需重启",
+    "conflict.title": "保存前请确认",
+    "conflict.thermal_with_empty_mount": "温控还原类选项与「温控空文件挂载」同时开启时，这些选项全部不生效。",
+    "conflict.thermal_restore_multi": "温控还原类选项只能开一个；唯一例外是「游戏均衡式性能温控」搭配「还原性能模式温控」或「还原均衡模式温控」。",
+    "conflict.charge_conflict": "调速类与旁路开关同时开启两个及以上时，相关充电控制程序不会启动。",
+    "conflict.jump_fix_with_empty_mount": "开启跳电修复模式时应关闭温控空文件挂载。",
+    "conflict.jump_fix_overrides_restore": "跳电修复模式会把所有档位统一换成跳电修复配置，还原类选项恢复的原厂温控会被覆盖。",
+    "btn.save_anyway": "仍然保存",
+    "btn.back": "返回修改",
     "state.charging": "充电中",
     "state.discharging": "未充电",
     "state.full": "已充满",
@@ -397,6 +603,7 @@ const LANGS = {
     "sec.app_charge": "分应用充电",
     "sec.charge_stop": "停充控制",
     "sec.thermal_opts": "温控选项",
+    "sec.app_thermal": "应用温控",
     "sec.miui": "MIUI/HyperOS 专区",
     "sec.other": "其他",
     "cfg.简洁版配置": "简洁版配置",
@@ -407,19 +614,16 @@ const LANGS = {
     "cfg.开启充电Log.desc": "由C++编写的低功耗充电Log，可在模块根目录查看。",
     "cfg.温控空文件挂载": "温控空文件挂载",
     "cfg.温控空文件挂载.desc": "温控去的更干净，如降亮度或充电慢可开启此选项。",
-    "cfg.快充模式": "快充模式",
-    "cfg.快充模式.desc": "伪装电池温度绕过限制。危险：可能损坏电池！",
-    "cfg.快充模式.warn": "危险",
     "cfg.还原性能模式温控": "还原性能模式温控",
     "cfg.还原性能模式温控.desc": "仅还原系统原有的性能模式温控。",
     "cfg.均衡式性能温控": "均衡式性能温控",
     "cfg.均衡式性能温控.desc": "均衡模式使用性能温控，性能模式无温控。",
     "cfg.跳电修复模式": "跳电修复模式",
     "cfg.跳电修复模式.desc": "修复小米手机跳电问题。开启后必须关闭温控空文件挂载。",
-    "cfg.开启修改电流数": "开启修改电流数",
-    "cfg.开启修改电流数.desc": "设置最大充电电流限制。",
+    "cfg.修改最大电流数": "修改最大电流数",
+    "cfg.修改最大电流数.desc": "设置最大充电电流限制。",
     "cfg.最大电流数": "最大电流数 (uA)",
-    "cfg.最大电流数.desc": "例: 22000000 = 22A = 22000mA",
+    "cfg.最大电流数.tip": "例：22000000 = 22A = 22000mA",
     "cfg.开启充电调速": "开启充电调速",
     "cfg.开启充电调速.desc": "温度到达阈值时自动限制电流。",
     "cfg.一限温度阈值": "一限温度阈值 (℃)",
@@ -442,7 +646,7 @@ const LANGS = {
     "cfg.亮屏限制电流": "亮屏限制电流 (uA)",
     "cfg.锁屏限制电流": "锁屏限制电流 (uA)",
     "cfg.分应用调速": "分应用调速",
-    "cfg.分应用调速.desc": "根据前台应用限制充电电流。配置在黑名单文件中。",
+    "cfg.分应用调速.desc": "根据前台应用限制充电电流。",
     "cfg.当电流低于阈值执行停充": "当电流低于阈值执行停充",
     "cfg.当电流低于阈值执行停充.desc": "电流低于阈值时停止充电。",
     "cfg.电量多少检测阈值": "开始检测电量 (%)",
@@ -461,7 +665,12 @@ const LANGS = {
     "cfg.关闭锁游戏分辨率（记得游戏加速选高质量）": "关闭锁游戏分辨率",
     "cfg.关闭锁游戏分辨率（记得游戏加速选高质量）.desc": "解锁游戏全分辨率，记得游戏加速选高质量。",
     "cfg.加快部分游戏启动速度": "加快部分游戏启动速度",
-    "cfg.加快部分游戏启动速度.desc": "部分机型不支持。"
+    "cfg.加快部分游戏启动速度.desc": "部分机型不支持。",
+    "cfg.指定应用无温控": "指定应用无温控",
+    "cfg.指定应用无温控.desc": "前台应用为指定应用时关闭温控。",
+    "cfg.无温控应用": "无温控应用",
+    "cfg.无温控应用.tip": "每行一个包名",
+    "cfg.无温控应用.placeholder": "com.example.app"
   },
   "zh-TW": {
     name: "繁體中文",
@@ -476,6 +685,43 @@ const LANGS = {
     "msg.save_fail": "儲存設定失敗",
     "msg.loading": "載入中...",
     "msg.no_config": "未找到設定檔",
+    "bypass.闭环旁路": "閉環旁路",
+    "bypass.闭环旁路.tip": "電池溫度達到設定值時讓充電器直接為手機供電，電池不進不出（僅電荷泵直充）。不能和全域旁路、分應用旁路同時開啟",
+    "bypass.闭环旁路温度": "閉環旁路進入溫度 (°C)",
+    "bypass.闭环旁路最低电量": "閉環旁路最低電量 (%)",
+    "conflict.bypass_mode_conflict": "閉環旁路不能和全域旁路、分應用旁路同時開啟，請關閉其中一邊。",
+    "side.bypass_scene_hint": "請在 Scene 等工具裡關閉旁路功能",
+    "tab.config": "主要設定",
+    "tab.side": "附屬設定",
+    "side.bypass": "旁路充電",
+    "side.bypass_list": "旁路充電名單",
+    "side.app_current": "分應用調速",
+    "side.no_thermal": "無溫控應用名單",
+    "side.add_row": "+ 新增應用",
+    "side.bad_pkg": "套件名稱格式不正確",
+    "side.bad_current": "電流必須是正整數",
+    "side.fix_errors": "請先修正標紅的列",
+    "cfg.还原均衡模式温控": "還原均衡模式溫控",
+    "cfg.系统均衡式性能温控": "系統均衡式性能溫控",
+    "cfg.游戏均衡式性能温控": "遊戲均衡式性能溫控",
+    "cfg.默认温控强制高刷": "預設溫控強制高刷",
+    "cfg.充电调速": "充電調速",
+    "cfg.息屏限制电流": "息屏限制電流 (uA)",
+    "cfg.无温控应用": "指定應用無溫控",
+    "cfg.黑白名单": "名單模式",
+    "cfg.无温控应用列表": "應用名單",
+    "cfg.无温控应用列表.tip": "每行一個套件名稱",
+    "opt.黑名单": "黑名單",
+    "opt.白名单": "白名單",
+    "badge.reboot": "需重啟",
+    "conflict.title": "儲存前請確認",
+    "conflict.thermal_with_empty_mount": "溫控還原類選項與「溫控空檔案掛載」同時開啟時，這些選項全部不生效。",
+    "conflict.thermal_restore_multi": "溫控還原類選項只能開一個；唯一例外是「遊戲均衡式性能溫控」搭配「還原性能模式溫控」或「還原均衡模式溫控」。",
+    "conflict.charge_conflict": "調速類與旁路開關同時開啟兩個以上時，相關充電控制程式不會啟動。",
+    "conflict.jump_fix_with_empty_mount": "開啟跳電修復模式時應關閉溫控空檔案掛載。",
+    "conflict.jump_fix_overrides_restore": "跳電修復模式會把所有檔位統一換成跳電修復設定，還原類選項恢復的原廠溫控會被覆蓋。",
+    "btn.save_anyway": "仍然儲存",
+    "btn.back": "返回修改",
     "state.charging": "充電中",
     "state.discharging": "未充電",
     "state.full": "已充滿",
@@ -489,8 +735,15 @@ const LANGS = {
     "sec.app_charge": "分應用充電",
     "sec.charge_stop": "停充控制",
     "sec.thermal_opts": "溫控選項",
+    "sec.app_thermal": "應用溫控",
     "sec.miui": "MIUI/HyperOS 專區",
-    "sec.other": "其他"
+    "sec.other": "其他",
+    "cfg.分应用调速":"分應用充電",
+    "cfg.分应用调速.desc":"根據前台應用限制充電電流。",
+    "cfg.指定应用无温控":"指定應用無溫控",
+    "cfg.指定应用无温控.desc": "前台應用為指定應用時關閉溫控。",
+    "cfg.无温控应用.tip": "每行一個套件名稱",
+    "cfg.无温控应用.placeholder": "com.example.app"
   },
   "ja": {
     name: "日本語",
@@ -505,6 +758,42 @@ const LANGS = {
     "msg.save_fail": "設定の保存に失敗しました",
     "msg.loading": "読み込み中...",
     "msg.no_config": "設定ファイルが見つかりません",
+    "bypass.闭环旁路": "クローズドループ・バイパス",
+    "bypass.闭环旁路温度": "クローズドループ・バイパス開始温度 (°C)",
+    "bypass.闭环旁路最低电量": "クローズドループ・バイパス最低電量 (%)",
+    "conflict.bypass_mode_conflict": "クローズドループ・バイパスはグローバル／アプリ別バイパスと同時にオンにできません。どちらかをオフにしてください。",
+    "side.bypass_scene_hint": "Scene などのツールでバイパス機能をオフにしてください",
+    "tab.config": "メイン設定",
+    "tab.side": "その他の設定",
+    "side.bypass": "バイパス充電",
+    "side.bypass_list": "バイパス充電アプリ",
+    "side.app_current": "アプリ別電流制限",
+    "side.no_thermal": "サーマル無効アプリ",
+    "side.add_row": "+ アプリを追加",
+    "side.bad_pkg": "パッケージ名が不正です",
+    "side.bad_current": "電流は正の整数で入力してください",
+    "side.fix_errors": "赤い行を修正してください",
+    "cfg.还原均衡模式温控": "バランスモードのサーマルを復元",
+    "cfg.系统均衡式性能温控": "システム: バランス→パフォーマンス用サーマル",
+    "cfg.游戏均衡式性能温控": "ゲーム: バランス→パフォーマンス用サーマル",
+    "cfg.默认温控强制高刷": "高リフレッシュレートを維持",
+    "cfg.充电调速": "温度による充電速度制御",
+    "cfg.息屏限制电流": "画面オフ時の電流 (uA)",
+    "cfg.无温控应用": "アプリ別サーマル無効",
+    "cfg.黑白名单": "リストモード",
+    "cfg.无温控应用列表": "アプリリスト",
+    "cfg.无温控应用列表.tip": "1行に1つのパッケージ名",
+    "opt.黑名单": "ブラックリスト",
+    "opt.白名单": "ホワイトリスト",
+    "badge.reboot": "要再起動",
+    "conflict.title": "保存前に確認してください",
+    "conflict.thermal_with_empty_mount": "空ファイルマウントがオンの間、サーマル復元系オプションはすべて無視されます。",
+    "conflict.thermal_restore_multi": "サーマル復元系オプションは1つだけ有効にできます。例外は「ゲーム: バランス→パフォーマンス」と「パフォーマンス復元」または「バランス復元」の組み合わせのみです。",
+    "conflict.charge_conflict": "充電制御/バイパスのスイッチを2つ以上オンにすると、充電制御プログラムは起動しません。",
+    "conflict.jump_fix_with_empty_mount": "電圧ジャンプ修正を使う場合は空ファイルマウントをオフにしてください。",
+    "conflict.jump_fix_overrides_restore": "電圧ジャンプ修正はすべてのプロファイルを専用設定に置き換えるため、復元系オプションで戻したサーマル設定は上書きされます。",
+    "btn.save_anyway": "このまま保存",
+    "btn.back": "戻る",
     "state.charging": "充電中",
     "state.discharging": "放電中",
     "state.full": "満充電",
@@ -518,8 +807,15 @@ const LANGS = {
     "sec.app_charge": "アプリ別充電",
     "sec.charge_stop": "充電停止制御",
     "sec.thermal_opts": "サーマルオプション",
+    "sec.app_thermal": "アプリ別サーマル",
     "sec.miui": "MIUI/HyperOS",
-    "sec.other": "その他"
+    "sec.other": "その他",
+    "cfg.指定应用无温控": "アプリ別サーマル無効",
+    "cfg.指定应用无温控.desc": "指定アプリがフォアグラウンドにある間、サーマルを停止します。",
+    "cfg.无温控应用.tip": "1行に1つのパッケージ名",
+    "cfg.无温控应用.placeholder": "com.example.app",
+    "cfg.分应用调速": "アプリ別充電速度",
+    "cfg.分应用调速.desc": "フォアグラウンドアプリに応じて充電電流を制限します。"
   },
   "ko": {
     name: "한국어",
@@ -547,8 +843,15 @@ const LANGS = {
     "sec.app_charge": "앱별 충전",
     "sec.charge_stop": "충전 중지 제어",
     "sec.thermal_opts": "온도 옵션",
+    "sec.app_thermal": "앱별 온도 제어",
     "sec.miui": "MIUI/HyperOS",
-    "sec.other": "기타"
+    "sec.other": "기타",
+    "cfg.指定应用无温控": "앱별 온도 제어 비활성화",
+    "cfg.指定应用无温控.desc": "지정된 앱이 포그라운드에 있을 때 온도 제어를 중지합니다.",
+    "cfg.无温控应用.tip": "줄당 하나의 패키지명",
+    "cfg.无温控应用.placeholder": "com.example.app",
+    "cfg.分应用调速": "앱별 충전 속도 제어",
+    "cfg.分应用调速.desc": "포그라운드 앱에 따라 충전 전류를 제한합니다."
   },
   "es": {
     name: "Español",
@@ -576,8 +879,15 @@ const LANGS = {
     "sec.app_charge": "Carga por Aplicacion",
     "sec.charge_stop": "Control de Parada",
     "sec.thermal_opts": "Opciones Termicas",
+    "sec.app_thermal": "Control Termico por App",
     "sec.miui": "MIUI/HyperOS",
-    "sec.other": "Otros"
+    "sec.other": "Otros",
+    "cfg.指定应用无温控": "Sin termico por aplicacion",
+    "cfg.指定应用无温控.desc": "Detiene el control termico cuando una app especifica esta en primer plano.",
+    "cfg.无温控应用.tip": "Un nombre de paquete por linea",
+    "cfg.无温控应用.placeholder": "com.example.app",
+    "cfg.分应用调速": "Velocidad de carga por app",
+    "cfg.分应用调速.desc": "Limita la corriente de carga segun la app en primer plano."
   },
   "fr": {
     name: "Français",
@@ -605,8 +915,15 @@ const LANGS = {
     "sec.app_charge": "Charge par Application",
     "sec.charge_stop": "Arret de Charge",
     "sec.thermal_opts": "Options Thermiques",
+    "sec.app_thermal": "Controle Thermique par Appli",
     "sec.miui": "MIUI/HyperOS",
-    "sec.other": "Autres"
+    "sec.other": "Autres",
+    "cfg.指定应用无温控": "Desactiver thermique par appli",
+    "cfg.指定应用无温控.desc": "Arrete le controle thermique quand une app specifique est au premier plan.",
+    "cfg.无温控应用.tip": "Un nom de paquet par ligne",
+    "cfg.无温控应用.placeholder": "com.example.app",
+    "cfg.分应用调速": "Vitesse de charge par appli",
+    "cfg.分应用调速.desc": "Limite le courant de charge selon l'application au premier plan."
   },
   "de": {
     name: "Deutsch",
@@ -634,8 +951,15 @@ const LANGS = {
     "sec.app_charge": "App-basiertes Laden",
     "sec.charge_stop": "Ladestopp-Steuerung",
     "sec.thermal_opts": "Thermische Optionen",
+    "sec.app_thermal": "Thermik pro App",
     "sec.miui": "MIUI/HyperOS",
-    "sec.other": "Sonstiges"
+    "sec.other": "Sonstiges",
+    "cfg.指定应用无温控": "Thermik pro App deaktivieren",
+    "cfg.指定应用无温控.desc": "Stoppt die Thermiksteuerung, wenn eine bestimmte App im Vordergrund ist.",
+    "cfg.无温控应用.tip": "Ein Paketname pro Zeile",
+    "cfg.无温控应用.placeholder": "com.example.app",
+    "cfg.分应用调速": "Ladegeschwindigkeit pro App",
+    "cfg.分应用调速.desc": "Begrenzt den Ladestrom basierend auf der Vordergrund-App."
   },
   "ru": {
     name: "Русский",
@@ -664,7 +988,13 @@ const LANGS = {
     "sec.charge_stop": "Остановка зарядки",
     "sec.thermal_opts": "Термо опции",
     "sec.miui": "MIUI/HyperOS",
-    "sec.other": "Другое"
+    "sec.other": "Другое",
+    "cfg.指定应用无温控": "Откл. термоконтроль по прил.",
+    "cfg.指定应用无温控.desc": "Останавливает термоконтроль, когда указанное приложение находится на переднем плане.",
+    "cfg.无温控应用.tip": "Одно имя пакета в строке",
+    "cfg.无温控应用.placeholder": "com.example.app",
+    "cfg.分应用调速": "Скорость зарядки по приложению",
+    "cfg.分应用调速.desc": "Ограничивает ток зарядки в зависимости от приложения на переднем плане."
   },
   "pt": {
     name: "Português",
@@ -693,12 +1023,19 @@ const LANGS = {
     "sec.charge_stop": "Controle de Parada",
     "sec.thermal_opts": "Opcoes Termicas",
     "sec.miui": "MIUI/HyperOS",
-    "sec.other": "Outros"
+    "sec.other": "Outros",
+    "cfg.指定应用无温控": "Desativar termico por aplicacao",
+    "cfg.指定应用无温控.desc": "Para o controle termico quando um aplicativo especifico esta em primeiro plano.",
+    "cfg.无温控应用.tip": "Um nome de pacote por linha",
+    "cfg.无温控应用.placeholder": "com.example.app",
+    "cfg.分应用调速": "Velocidade de carga por aplicativo",
+    "cfg.分应用调速.desc": "Limita a corrente de carga com base no aplicativo em primeiro plano."
   }
 };
 
 let currentLang = "en";
 let configData = {};
+let configText = "";
 let modDir = "";
 
 function t(key) {
@@ -713,6 +1050,7 @@ function switchLang(lang) {
     el.textContent = t(el.dataset.i18n);
   });
   renderConfig();
+  renderSide();
 }
 
 function detectLang() {
@@ -761,163 +1099,10 @@ async function execCmd(cmd) {
   }
 }
 
-// ==================== Config Parsing ====================
-function parseConfig(text) {
-  const config = {};
-  const lines = text.split("\n");
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (trimmed.startsWith("#") || trimmed === "") continue;
-    const eqIdx = trimmed.indexOf("=");
-    if (eqIdx === -1) continue;
-    const key = trimmed.substring(0, eqIdx).trim();
-    const val = trimmed.substring(eqIdx + 1).trim();
-    if (key && !key.startsWith("#")) {
-      config[key] = val;
-    }
-  }
-  return config;
-}
-
-function serializeConfig(config) {
-  // Rebuild the config file preserving comments from original
-  const lines = [];
-  lines.push("# Seto Thermal Config - Generated by WebUI");
-  lines.push("# " + new Date().toISOString());
-  lines.push("");
-
-  const SECTIONS = [
-    { keys: ["简洁版配置", "模块简介显示充电信息", "开启充电Log"] },
-    { keys: ["温控空文件挂载", "快充模式", "还原性能模式温控", "均衡式性能温控", "跳电修复模式"] },
-    { keys: ["开启修改电流数", "最大电流数"] },
-    { keys: ["开启充电调速", "一限温度阈值", "一限限制电流", "二限温度阈值", "二限限制电流", "三限温度阈值", "三限限制电流", "延迟温度阈值"] },
-    { keys: ["自定义阶梯模式", "一限电量阈值", "一限电量限制电流", "二限电量阈值", "二限电量限制电流", "三限电量阈值", "三限电量限制电流"] },
-    { keys: ["亮息屏调速", "亮屏限制电流", "锁屏限制电流"] },
-    { keys: ["分应用调速"] },
-    { keys: ["当电流低于阈值执行停充", "电量多少检测阈值", "电流阈值", "降低到多少电量恢复充电"] },
-    { keys: ["关闭录制温控", "关闭相机温控"] },
-    { keys: ["全局高刷（和dfps冲突）", "关闭logd", "关闭millet", "关闭锁游戏分辨率（记得游戏加速选高质量）", "加快部分游戏启动速度"] },
-  ];
-
-  const written = new Set();
-  for (const sec of SECTIONS) {
-    for (const key of sec.keys) {
-      if (key in config) {
-        lines.push(key + "=" + config[key]);
-        written.add(key);
-      }
-    }
-    lines.push("");
-  }
-
-  // Write any remaining keys
-  for (const [key, val] of Object.entries(config)) {
-    if (!written.has(key)) {
-      lines.push(key + "=" + val);
-    }
-  }
-
-  return lines.join("\n");
-}
+// Config parsing / writing: js/config.js (parseConfig, applyConfigValues)
 
 // ==================== Config Rendering ====================
-const CONFIG_LAYOUT = [
-  {
-    section: "sec.display",
-    items: [
-      { key: "模块简介显示充电信息", type: "toggle" },
-      { key: "简洁版配置", type: "toggle" },
-    ]
-  },
-  {
-    section: "sec.charging",
-    items: [
-      { key: "开启充电Log", type: "toggle" },
-      { key: "开启修改电流数", type: "toggle", children: [
-        { key: "最大电流数", type: "number" },
-      ]},
-    ]
-  },
-  {
-    section: "sec.thermal",
-    items: [
-      { key: "温控空文件挂载", type: "toggle" },
-      { key: "快充模式", type: "toggle", warn: true },
-      { key: "还原性能模式温控", type: "toggle" },
-      { key: "均衡式性能温控", type: "toggle" },
-      { key: "跳电修复模式", type: "toggle" },
-    ]
-  },
-  {
-    section: "sec.charge_speed",
-    items: [
-      { key: "开启充电调速", type: "toggle", children: [
-        { key: "一限温度阈值", type: "number" },
-        { key: "一限限制电流", type: "number" },
-        { key: "二限温度阈值", type: "number" },
-        { key: "二限限制电流", type: "number" },
-        { key: "三限温度阈值", type: "number" },
-        { key: "三限限制电流", type: "number" },
-        { key: "延迟温度阈值", type: "number" },
-      ]},
-    ]
-  },
-  {
-    section: "sec.step_charge",
-    items: [
-      { key: "自定义阶梯模式", type: "toggle", children: [
-        { key: "一限电量阈值", type: "number" },
-        { key: "一限电量限制电流", type: "number" },
-        { key: "二限电量阈值", type: "number" },
-        { key: "二限电量限制电流", type: "number" },
-        { key: "三限电量阈值", type: "number" },
-        { key: "三限电量限制电流", type: "number" },
-      ]},
-    ]
-  },
-  {
-    section: "sec.screen_charge",
-    items: [
-      { key: "亮息屏调速", type: "toggle", children: [
-        { key: "亮屏限制电流", type: "number" },
-        { key: "锁屏限制电流", type: "number" },
-      ]},
-    ]
-  },
-  {
-    section: "sec.app_charge",
-    items: [
-      { key: "分应用调速", type: "toggle" },
-    ]
-  },
-  {
-    section: "sec.charge_stop",
-    items: [
-      { key: "当电流低于阈值执行停充", type: "toggle", children: [
-        { key: "电量多少检测阈值", type: "number" },
-        { key: "电流阈值", type: "number" },
-        { key: "降低到多少电量恢复充电", type: "number" },
-      ]},
-    ]
-  },
-  {
-    section: "sec.thermal_opts",
-    items: [
-      { key: "关闭录制温控", type: "toggle" },
-      { key: "关闭相机温控", type: "toggle" },
-    ]
-  },
-  {
-    section: "sec.miui",
-    items: [
-      { key: "全局高刷（和dfps冲突）", type: "toggle" },
-      { key: "关闭logd", type: "toggle" },
-      { key: "关闭millet", type: "toggle" },
-      { key: "关闭锁游戏分辨率（记得游戏加速选高质量）", type: "toggle" },
-      { key: "加快部分游戏启动速度", type: "toggle" },
-    ]
-  },
-];
+// CONFIG_LAYOUT: js/schema.js (键名与上游 配置.prop 一致, 由测试保证)
 
 function renderConfig() {
   const container = document.getElementById("configContainer");
@@ -968,6 +1153,12 @@ function createConfigItem(item, isSub) {
     badge.textContent = t("cfg." + item.key + ".warn") || "!";
     name.appendChild(badge);
   }
+  if (item.reboot) {
+    const badge = document.createElement("span");
+    badge.className = "warning-badge";
+    badge.textContent = t("badge.reboot");
+    name.appendChild(badge);
+  }
   info.appendChild(name);
 
   const descKey = "cfg." + item.key + ".desc";
@@ -977,6 +1168,14 @@ function createConfigItem(item, isSub) {
     desc.className = "desc";
     desc.textContent = descText;
     info.appendChild(desc);
+  }
+
+  const tipText = t("cfg." + item.key + ".tip");
+  if (tipText !== "cfg." + item.key + ".tip") {
+    const tip = document.createElement("div");
+    tip.className = "number-tip";
+    tip.textContent = tipText;
+    info.appendChild(tip);
   }
 
   div.appendChild(info);
@@ -1013,9 +1212,230 @@ function createConfigItem(item, isSub) {
       configData[item.key] = this.value;
     });
     div.appendChild(input);
+  } else if (item.type === "select") {
+    const select = document.createElement("select");
+    select.className = "number-input";
+    select.id = "cfg_" + item.key;
+    for (const opt of item.options) {
+      const o = document.createElement("option");
+      o.value = opt;
+      o.textContent = t("opt." + opt);
+      select.appendChild(o);
+    }
+    // 配置里的值不在选项内时保留原值, 不偷偷改掉
+    const cur = configData[item.key];
+    if (cur !== undefined && !item.options.includes(cur)) {
+      const o = document.createElement("option");
+      o.value = cur;
+      o.textContent = cur || "-";
+      select.appendChild(o);
+    }
+    select.value = cur !== undefined ? cur : item.options[0];
+    select.addEventListener("change", function() {
+      configData[item.key] = this.value;
+    });
+    div.appendChild(select);
   }
 
   return div;
+}
+
+
+// ==================== Side Files (附属配置) ====================
+// sideState[id] = { spec, text, dirty, values | list | rows }
+let sideState = {};
+
+function showTab(which) {
+  document.getElementById("configContainer").classList.toggle("hidden", which !== "config");
+  document.getElementById("sideContainer").classList.toggle("hidden", which !== "side");
+  document.getElementById("tabConfig").classList.toggle("active", which === "config");
+  document.getElementById("tabSide").classList.toggle("active", which === "side");
+}
+
+async function loadSideFiles() {
+  sideState = {};
+  for (const spec of SIDE_FILES) {
+    const text = await loadSideFile(execCmd, modDir, spec);
+    const st = { spec, text, dirty: false };
+    if (spec.kind === "kv") st.values = parseConfig(text);
+    else if (spec.kind === "pkglist") st.list = parsePkgList(text);
+    else st.rows = parsePkgCurrent(text);
+    sideState[spec.id] = st;
+  }
+}
+
+function sideContent(st) {
+  if (st.spec.kind === "kv") return applyConfigValues(st.text, st.values);
+  if (st.spec.kind === "pkglist") return serializePkgList(st.list);
+  return serializePkgCurrent(st.rows);
+}
+
+// 分应用调速有错时标红并返回 false
+function checkSideFiles() {
+  let ok = true;
+  for (const st of Object.values(sideState)) {
+    if (st.spec.kind !== "pkgcurrent") continue;
+    const issues = validatePkgCurrent(st.rows);
+    document.querySelectorAll('[data-side="' + st.spec.id + '"] .number-input').forEach((el) => el.classList.remove("bad"));
+    for (const it of issues) {
+      const cls = it.code === "bad_pkg" ? ".pkg" : ".cur";
+      const el = document.querySelector('[data-side="' + st.spec.id + '"][data-row="' + it.row + '"] ' + cls);
+      if (el) el.classList.add("bad");
+    }
+    if (issues.length) ok = false;
+  }
+  return ok;
+}
+
+// 改动过的附属文件写到模块根, 并同步一份到持久化目录 (升级时用于保留配置)
+async function saveSideFiles() {
+  for (const st of Object.values(sideState)) {
+    if (!st.dirty) continue;
+    const content = sideContent(st);
+    const b64 = btoa(unescape(encodeURIComponent(content)));
+    const r = await execCmd('echo "' + b64 + '" | base64 -d > "' + modDir + "/" + st.spec.path + '" && ' +
+      'mkdir -p /data/adb/SetoSkins && echo "' + b64 + '" | base64 -d > "/data/adb/SetoSkins/' + st.spec.path + '"');
+    if (r.errno !== 0) return false;
+    st.text = content;
+    st.dirty = false;
+  }
+  return true;
+}
+
+function sideSection(spec) {
+  const sec = document.createElement("div");
+  sec.className = "section";
+  const title = document.createElement("div");
+  title.className = "section-title";
+  title.textContent = t("side." + spec.id);
+  sec.appendChild(title);
+  const descKey = "side." + spec.id + ".desc";
+  if (t(descKey) !== descKey) {
+    const d = document.createElement("div");
+    d.className = "side-desc";
+    d.textContent = t(descKey);
+    sec.appendChild(d);
+  }
+  return sec;
+}
+
+function renderSideKv(sec, st) {
+  for (const f of st.spec.fields) {
+    const row = document.createElement("div");
+    row.className = "config-item";
+    const info = document.createElement("div");
+    info.className = "info";
+    const name = document.createElement("div");
+    name.className = "name";
+    name.textContent = t("bypass." + f.key);
+    info.appendChild(name);
+    const tipKey = "bypass." + f.key + ".tip";
+    if (t(tipKey) !== tipKey) {
+      const tip = document.createElement("div");
+      tip.className = "number-tip";
+      tip.textContent = t(tipKey);
+      info.appendChild(tip);
+    }
+    row.appendChild(info);
+    if (f.type === "toggle") {
+      const label = document.createElement("label");
+      label.className = "toggle";
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.id = "side_" + f.key;
+      input.checked = st.values[f.key] === "true";
+      // 闭环旁路与原有旁路互斥: 另一侧开着时变灰不可操作
+      if (bypassLocks(st.values).includes(f.key)) {
+        input.disabled = true;
+        row.classList.add("locked");
+      }
+      input.addEventListener("change", function() {
+        st.values[f.key] = this.checked ? "true" : "false";
+        st.dirty = true;
+        if (["闭环旁路", "全局旁路", "分应用旁路"].includes(f.key)) {
+          if (f.key === "闭环旁路" && this.checked) showToast(t("side.bypass_scene_hint"), false);
+          renderSide(); // 刷新互斥状态
+        }
+      });
+      const slider = document.createElement("span");
+      slider.className = "slider";
+      label.appendChild(input);
+      label.appendChild(slider);
+      row.appendChild(label);
+    } else {
+      const input = document.createElement("input");
+      input.type = "text";
+      input.className = "number-input";
+      input.id = "side_" + f.key;
+      input.value = st.values[f.key] || "";
+      input.addEventListener("input", function() { st.values[f.key] = this.value; st.dirty = true; });
+      row.appendChild(input);
+    }
+    sec.appendChild(row);
+  }
+}
+
+function renderSideList(sec, st) {
+  const ta = document.createElement("textarea");
+  ta.className = "app-list-textarea side-textarea";
+  ta.id = "side_" + st.spec.id;
+  ta.placeholder = "com.example.app";
+  ta.value = st.list.join("\n");
+  ta.addEventListener("input", function() { st.list = parsePkgList(this.value); st.dirty = true; });
+  sec.appendChild(ta);
+}
+
+function renderSideRows(sec, st) {
+  const body = document.createElement("div");
+  const draw = () => {
+    body.innerHTML = "";
+    st.rows.forEach((r, i) => {
+      const row = document.createElement("div");
+      row.className = "pc-row";
+      row.dataset.side = st.spec.id;
+      row.dataset.row = i;
+      const pkg = document.createElement("input");
+      pkg.className = "number-input pkg";
+      pkg.placeholder = "com.example.app";
+      pkg.value = r.pkg;
+      pkg.addEventListener("input", function() { r.pkg = this.value; st.dirty = true; });
+      const cur = document.createElement("input");
+      cur.className = "number-input cur";
+      cur.inputMode = "numeric";
+      cur.placeholder = "uA";
+      cur.value = r.current;
+      cur.addEventListener("input", function() { r.current = this.value; st.dirty = true; });
+      const del = document.createElement("button");
+      del.className = "pc-del";
+      del.textContent = "×";
+      del.addEventListener("click", () => { st.rows.splice(i, 1); st.dirty = true; draw(); });
+      row.appendChild(pkg);
+      row.appendChild(cur);
+      row.appendChild(del);
+      body.appendChild(row);
+    });
+  };
+  draw();
+  sec.appendChild(body);
+  const add = document.createElement("button");
+  add.className = "pc-add";
+  add.textContent = t("side.add_row");
+  add.addEventListener("click", () => { st.rows.push({ pkg: "", current: "" }); st.dirty = true; draw(); });
+  sec.appendChild(add);
+}
+
+function renderSide() {
+  const container = document.getElementById("sideContainer");
+  container.innerHTML = "";
+  for (const spec of SIDE_FILES) {
+    const st = sideState[spec.id];
+    if (!st) continue;
+    const sec = sideSection(spec);
+    if (spec.kind === "kv") renderSideKv(sec, st);
+    else if (spec.kind === "pkglist") renderSideList(sec, st);
+    else renderSideRows(sec, st);
+    container.appendChild(sec);
+  }
 }
 
 // ==================== Status ====================
@@ -1060,8 +1480,11 @@ async function loadConfig() {
     if (!modDir) await detectModDir();
     const r = await execCmd('cat "' + modDir + '/配置.prop" 2>/dev/null');
     if (r.errno === 0 && r.stdout) {
-      configData = parseConfig(r.stdout);
+      configText = r.stdout;
+      configData = parseConfig(configText);
+      await loadSideFiles();
       renderConfig();
+      renderSide();
       updateStatus();
     } else {
       showToast(t("msg.no_config"), true);
@@ -1072,10 +1495,48 @@ async function loadConfig() {
   showLoading(false);
 }
 
+// 页内对话框 (不用 window.confirm: WebUI 宿主里会阻塞), resolve(true) = 仍然保存
+function confirmConflicts(issues) {
+  return new Promise((resolve) => {
+    const overlay = document.getElementById("conflictDialog");
+    const list = document.getElementById("conflictList");
+    list.innerHTML = "";
+    for (const it of issues) {
+      const li = document.createElement("li");
+      li.className = it.level;
+      const msg = document.createElement("div");
+      msg.textContent = t("conflict." + it.code);
+      const keys = document.createElement("div");
+      keys.className = "conflict-keys";
+      // 旁路相关的键名文案在 bypass.* 下
+      keys.textContent = it.keys.map((k) => (t("cfg." + k) !== "cfg." + k ? t("cfg." + k) : t("bypass." + k))).join(" · ");
+      li.appendChild(msg);
+      li.appendChild(keys);
+      list.appendChild(li);
+    }
+    // block 级别 (如两种旁路同时开启) 不允许「仍然保存」
+    const blocked = issues.some((it) => it.level === "block");
+    document.getElementById("conflictSave").style.display = blocked ? "none" : "";
+    const done = (v) => {
+      overlay.classList.add("hidden");
+      document.getElementById("conflictSave").onclick = null;
+      document.getElementById("conflictBack").onclick = null;
+      resolve(v);
+    };
+    document.getElementById("conflictSave").onclick = () => done(true);
+    document.getElementById("conflictBack").onclick = () => done(false);
+    overlay.classList.remove("hidden");
+  });
+}
+
 async function saveAndApply() {
+  const issues = validateConfig(configData, sideState.bypass ? sideState.bypass.values : {});
+  if (issues.length && !(await confirmConflicts(issues))) return;
   showLoading(true);
   try {
-    const content = serializeConfig(configData);
+    // 只替换值, 保留配置文件里的说明注释和顺序
+    if (!checkSideFiles()) { showToast(t("side.fix_errors"), true); showLoading(false); return; }
+    const content = applyConfigValues(configText, configData);
     // Escape for shell: use base64 to avoid escaping issues
     const b64 = btoa(unescape(encodeURIComponent(content)));
 
@@ -1090,23 +1551,18 @@ async function saveAndApply() {
       return;
     }
 
-    // Hot-reload: kill and restart all module scripts
-    await execCmd(
-      'pkill -f Seto_fuckthermal 2>/dev/null; ' +
-      'pkill -f Seto_description 2>/dev/null; ' +
-      'sleep 0.5; ' +
-      'nohup /system/bin/sh "' + modDir + '/system/Seto_fuckthermal.sh" >/dev/null 2>&1 & ' +
-      'nohup /system/bin/sh "' + modDir + '/system/Seto_description.sh" >/dev/null 2>&1 &'
-    );
+    // 附属配置: 只写改动过的文件 (原来每次都写应用名单, 会用空内容盖掉默认名单)
+    if (!(await saveSideFiles())) {
+      showToast(t("msg.save_fail"), true);
+      showLoading(false);
+      return;
+    }
 
-    // Restart thermal daemons
-    await execCmd(
-      'pkill -9 -f mi_thermald 2>/dev/null; ' +
-      'sleep 0.5; ' +
-      'for i in $(which -a mi_thermald 2>/dev/null); do nohup "$i" >/dev/null 2>&1 & done; ' +
-      'setprop ctl.restart mi_thermald 2>/dev/null; ' +
-      'setprop ctl.restart thermal 2>/dev/null'
-    );
+    // Hot-reload: 与开机 service.sh 共用 lib/seto_launch.sh
+    await execCmd('sh "' + modDir + '/lib/seto_launch.sh" restart "' + modDir + '" >/dev/null 2>&1');
+    configText = content;
+
+    // 温控守护进程由上面 restart 里重跑的 Seto_fuckthermal.sh 重启一次, 这里不再重复重启
 
     showToast(t("msg.saved"), false);
     updateStatus();
