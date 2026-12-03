@@ -208,6 +208,14 @@ func (c *Controller) stepActive(s Sample) Action {
 	return Action{Reason: reason}
 }
 
+// Exit 强制退出旁路 (收到 SIGTERM 等), 返回恢复用的 Action; 不在旁路中时返回空 Action。
+func (c *Controller) Exit(reason string) Action {
+	if !c.active {
+		return Action{}
+	}
+	return c.exit(reason, false)
+}
+
 func (c *Controller) write(a Action) Action {
 	a.Write = true
 	a.FCC = c.target

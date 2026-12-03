@@ -115,3 +115,63 @@ func ParseRequester(out string) string {
 	}
 	return strings.TrimSpace(v)
 }
+
+// ChargerRaw 是闭环旁路需要的一轮原始读数 (不做方向换算)。
+type ChargerRaw struct {
+	Online      bool   // usb 或 wireless online
+	RealType    string // qcom-battery/real_type, 例如 PD_PPS / HVDCP_3 / PD
+	CPMA        int64  // 主 + 副电荷泵输入电流, mA
+	FCC         int64  // battery/constant_charge_current, µA
+	CCL         int    // battery/charge_control_limit, 温控档位
+	TempDeci    int    // 电池温度, 0.1℃
+	SOC         int    // 电量
+	CurrentUA   int64  // battery/current_now 原始值
+	SceneBypass bool   // Scene 的旁路在工作 (/dev/bypass 为 1)
+}
+
+const (
+	psy  = "/sys/class/power_supply/"
+	qbat = "/sys/class/qcom-battery/"
+)
+
+func (s Sys) ReadCharger() ChargerRaw {
+	return ChargerRaw{
+		Online:      s.ReadInt(psy+"usb/online") == 1 || s.ReadInt(psy+"wireless/online") == 1,
+		RealType:    s.ReadString(qbat + "real_type"),
+		CPMA:        s.ReadInt(qbat+"bq2597x_bus_current") + s.ReadInt(qbat+"bq2597x_slave_bus_current"),
+		FCC:         s.ReadInt(psy + "battery/constant_charge_current"),
+		CCL:         int(s.ReadInt(psy + "battery/charge_control_limit")),
+		TempDeci:    int(s.ReadInt(psy + "battery/temp")),
+		SOC:         int(s.ReadInt(psy + "battery/capacity")),
+		CurrentUA:   s.ReadInt(psy + "battery/current_now"),
+		SceneBypass: s.ReadString("/dev/bypass") == "1",
+	}
+}
+
+// Mode 返回节点的权限位。
+func (s Sys) Mode(abs string) (os.FileMode, error) {
+	st, err := os.Stat(s.path(abs))
+	if err != nil {
+		return 0, err
+	}
+	return st.Mode().Perm(), nil
+}
+
+func (s Sys) Chmod(abs string, m os.FileMode) error { return os.Chmod(s.path(abs), m) }
+
+// WriteInt 写一个整数节点。sysfs 节点没有 w 位时 root 也打不开写 (kernfs 在 open 时检查,
+// CAP_DAC_OVERRIDE 绕不过去), 所以先 chmod 0644; 不负责还原权限。
+func (s Sys) WriteInt(abs string, v int64) error {
+	if err := s.Chmod(abs, 0644); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(s.path(abs), os.O_WRONLY|os.O_TRUNC, 0)
+	if err != nil {
+		return err
+	}
+	_, werr := f.WriteString(strconv.FormatInt(v, 10))
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	return werr
+}

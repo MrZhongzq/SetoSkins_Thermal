@@ -107,3 +107,51 @@ func TestParseRequester(t *testing.T) {
 		}
 	}
 }
+
+func TestReadCharger(t *testing.T) {
+	root := t.TempDir()
+	put(t, root, "sys/class/power_supply/usb/online", "1\n")
+	put(t, root, "sys/class/qcom-battery/real_type", "PD_PPS\n")
+	put(t, root, "sys/class/qcom-battery/bq2597x_bus_current", "800\n")
+	put(t, root, "sys/class/qcom-battery/bq2597x_slave_bus_current", "750\n")
+	put(t, root, "sys/class/power_supply/battery/constant_charge_current", "3000000\n")
+	put(t, root, "sys/class/power_supply/battery/charge_control_limit", "10\n")
+	put(t, root, "sys/class/power_supply/battery/temp", "460\n")
+	put(t, root, "sys/class/power_supply/battery/capacity", "58\n")
+	put(t, root, "sys/class/power_supply/battery/current_now", "-120000\n")
+	got := Sys{Root: root}.ReadCharger()
+	want := ChargerRaw{Online: true, RealType: "PD_PPS", CPMA: 1550, FCC: 3000000, CCL: 10, TempDeci: 460, SOC: 58, CurrentUA: -120000}
+	if got != want {
+		t.Fatalf("got %+v\nwant %+v", got, want)
+	}
+	put(t, root, "dev/bypass", "1")
+	if !(Sys{Root: root}).ReadCharger().SceneBypass {
+		t.Fatal("/dev/bypass=1 should mean Scene bypass active")
+	}
+	put(t, root, "dev/bypass", "0")
+	if (Sys{Root: root}).ReadCharger().SceneBypass {
+		t.Fatal("/dev/bypass=0 is inactive")
+	}
+}
+
+func TestWriteIntChmodsReadOnlyNode(t *testing.T) {
+	root := t.TempDir()
+	const node = "/sys/class/power_supply/battery/constant_charge_current"
+	put(t, root, node[1:], "100000\n")
+	s := Sys{Root: root}
+	if err := s.Chmod(node, 0444); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := s.Mode(node); m&0200 != 0 {
+		t.Fatalf("setup: node should be read-only, mode %v", m)
+	}
+	if err := s.WriteInt(node, 2000000); err != nil {
+		t.Fatalf("WriteInt on read-only node: %v", err)
+	}
+	if v := s.ReadInt(node); v != 2000000 {
+		t.Fatalf("value %d", v)
+	}
+	if m, _ := s.Mode(node); m&0200 == 0 {
+		t.Fatalf("node should be writable after WriteInt, mode %v", m)
+	}
+}
