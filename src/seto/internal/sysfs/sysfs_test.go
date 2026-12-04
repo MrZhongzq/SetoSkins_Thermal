@@ -77,6 +77,21 @@ func TestManagerForegroundSubprocessAndDeadPid(t *testing.T) {
 	}
 }
 
+func TestTopAppPackage(t *testing.T) {
+	root := t.TempDir()
+	put(t, root, "dev/cpuset/top-app/cgroup.procs", "11\n12\n13\n")
+	put(t, root, "proc/11/cmdline", "com.baidu.BaiduMapX\x00")
+	put(t, root, "proc/12/cmdline", "com.baidu.BaiduMap:remote\x00")
+	s := Sys{Root: root}
+	if got := s.TopAppPackage([]string{"com.baidu.BaiduMap"}); got != "com.baidu.BaiduMap" {
+		t.Fatalf("subprocess should hit, got %q", got)
+	}
+	put(t, root, "dev/cpuset/top-app/cgroup.procs", "11\n")
+	if got := s.TopAppPackage([]string{"com.baidu.BaiduMap"}); got != "" {
+		t.Fatalf("longer package name must not hit, got %q", got)
+	}
+}
+
 func TestReadMinus(t *testing.T) {
 	dir := t.TempDir()
 	cases := map[string]int{"1\n": 1, "-1": -1, "": -1, "abc": -1, " 1 ": 1}

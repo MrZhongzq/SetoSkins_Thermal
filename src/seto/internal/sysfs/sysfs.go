@@ -71,10 +71,17 @@ func (s Sys) ScreenOn() bool {
 }
 
 // ManagerForeground: top-app cgroup 里有进程名等于某个包名, 或是它的子进程 (包名:xxx)。
-func (s Sys) ManagerForeground(pkgs []string) bool {
+func (s Sys) ManagerForeground(pkgs []string) bool { return s.TopAppPackage(pkgs) != "" }
+
+// TopAppPackage 返回 top-app cgroup 里第一个命中的包名 (进程名等于包名或以「包名:」开头), 没有返回 ""。
+// 熄屏后原前台应用会被移出 top-app (2026-12-04 实测), 所以熄屏时不会命中。
+func (s Sys) TopAppPackage(pkgs []string) string {
+	if len(pkgs) == 0 {
+		return ""
+	}
 	b, err := os.ReadFile(s.path("/dev/cpuset/top-app/cgroup.procs"))
 	if err != nil {
-		return false
+		return ""
 	}
 	for _, pid := range strings.Fields(string(b)) {
 		cmd, err := os.ReadFile(s.path("/proc/" + pid + "/cmdline"))
@@ -87,11 +94,11 @@ func (s Sys) ManagerForeground(pkgs []string) bool {
 		name := string(cmd)
 		for _, p := range pkgs {
 			if name == p || strings.HasPrefix(name, p+":") {
-				return true
+				return p
 			}
 		}
 	}
-	return false
+	return ""
 }
 
 // ReadMinus 读电流符号覆盖文件: 内容为 1 时返回 1, 其余一律 -1 (负为充电)。
