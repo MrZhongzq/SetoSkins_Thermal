@@ -27,14 +27,18 @@ const APPS = [
 
 test("pickerRows puts checked first and keeps hidden", () => {
   const sel = new Set(["z.app", "s.app", "gone.app"]);
+  // 已勾选的系统应用即使「显示系统应用」关着也在列表顶部 (用户反馈: 无温控名单里的系统桌面跑到了底部)
   let m = P.pickerRows(APPS, sel, false, "");
-  assert.deepEqual(m.rows.map((r) => r.pkg), ["z.app", "a.app"]);
-  assert.equal(m.rows[0].checked, true);
-  assert.equal(m.rows[1].checked, false);
-  assert.deepEqual(m.hidden, ["s.app", "gone.app"]);
+  assert.deepEqual(m.rows.map((r) => [r.pkg, r.checked]), [["s.app", true], ["z.app", true], ["a.app", false]]);
+  assert.deepEqual(m.hidden, ["gone.app"]);
   m = P.pickerRows(APPS, sel, true, "");
   assert.deepEqual(m.hidden, ["gone.app"]);
-  assert.deepEqual(m.rows.slice(0, 2).map((r) => [r.pkg, r.checked]), [["s.app", true], ["z.app", true]]);
+  assert.deepEqual(m.rows.map((r) => r.pkg), ["s.app", "z.app", "a.app"]);
+});
+
+test("pickerRows hides unchecked system apps when the switch is off", () => {
+  const m = P.pickerRows(APPS, new Set(), false, "");
+  assert.deepEqual(m.rows.map((r) => r.pkg), ["a.app", "z.app"]);
 });
 
 test("pickerRows query matches label or pkg, case-insensitive", () => {

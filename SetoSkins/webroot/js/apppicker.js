@@ -25,10 +25,10 @@ function parsePmList(text, system) {
   return out;
 }
 
-// rows: 按系统应用开关与搜索词过滤, 已勾的在前, 组内按应用名排序。
-// hidden: 已勾选但不在列表里 (已卸载 / 被过滤 / 系统应用开关关闭) 的包, 与搜索词无关, 保持勾选顺序。
+// rows: 按系统应用开关与搜索词过滤, 已勾的在前, 组内按应用名排序。已勾选的系统应用不受开关影响, 始终显示。
+// hidden: 已勾选但应用清单里没有 (已卸载 / 被过滤的 overlay) 的包, 与搜索词无关, 保持勾选顺序。
 function pickerRows(apps, selected, showSystem, query) {
-  const visible = apps.filter((a) => showSystem || !a.system);
+  const visible = apps.filter((a) => showSystem || !a.system || selected.has(a.pkg));
   const shown = new Set(visible.map((a) => a.pkg));
   const q = String(query || "").trim().toLowerCase();
   const rows = visible
