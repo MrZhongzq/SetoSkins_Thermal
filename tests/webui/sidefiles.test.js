@@ -113,7 +113,7 @@ test("picker i18n keys exist in en and zh-CN", () => {
 test("index.html loads apppicker.js before the inline script", () => {
   const tag = HTML.indexOf('<script src="js/apppicker.js"></script>');
   assert.ok(tag > 0);
-  assert.ok(tag < HTML.indexOf("<script>\n"));
+  assert.ok(tag < HTML.search(/<script>\r?\n/));
 });
 
 test("pkglist sections no longer use a textarea", () => {
