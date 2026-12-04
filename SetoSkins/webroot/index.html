@@ -286,7 +286,31 @@ body {
 .pc-add { margin: 6px 16px 12px; background: none; border: 1px dashed var(--border); color: var(--on-surface-dim);
   border-radius: 8px; padding: 6px; width: calc(100% - 32px); cursor: pointer; }
 .side-desc { color: var(--on-surface-dim); font-size: 12px; padding: 0 16px 8px; line-height: 1.5; }
-.side-textarea { margin: 0 16px 12px; width: calc(100% - 32px); }
+.side-warn { color: var(--warning); }
+.config-item .btn.picker-edit { flex: none; padding: 6px 16px; font-size: 14px; }
+/* 应用勾选列表: 全屏, 盖住主页面与 save-bar (100), 在提示 (200) 与加载层 (300) 之下 */
+.picker { position: fixed; inset: 0; z-index: 150; background: var(--bg); display: flex; flex-direction: column; }
+.picker-bar { display: flex; align-items: center; gap: 8px; padding: 12px 12px 8px; }
+.picker-back { background: none; border: none; color: var(--on-surface); font-size: 22px; padding: 0 8px; cursor: pointer; }
+.picker-title { flex: 1; font-size: 16px; color: var(--on-surface); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker-bar .btn { flex: none; padding: 6px 18px; font-size: 14px; }
+.picker-tools { padding: 0 16px 8px; display: flex; flex-direction: column; gap: 10px; }
+.picker-tools .number-input { width: 100%; }
+.picker-sys { display: flex; align-items: center; justify-content: space-between; color: var(--on-surface-dim); font-size: 14px; }
+.picker-note, .picker-confirm { margin: 0 16px 8px; padding: 8px 12px; border-radius: 8px; background: var(--surface2);
+  font-size: 13px; color: var(--on-surface); display: flex; align-items: center; gap: 8px; }
+.picker-confirm span { flex: 1; }
+.picker-confirm .btn { flex: none; padding: 6px 12px; font-size: 13px; }
+.picker-note.hidden, .picker-confirm.hidden { display: none; }
+.picker-list { flex: 1; overflow-y: auto; padding-bottom: 24px; }
+.picker-row { display: flex; align-items: center; gap: 12px; padding: 8px 16px; border-bottom: 1px solid var(--border); cursor: pointer; }
+.picker-row input { width: 18px; height: 18px; accent-color: var(--primary); flex: none; }
+.picker-row img { width: 32px; height: 32px; border-radius: 8px; flex: none; background: var(--surface2); }
+.picker-row img:not([src]) { visibility: hidden; }
+.picker-row .names { min-width: 0; }
+.picker-row .label { color: var(--on-surface); font-size: 14px; }
+.picker-row .pkg { color: var(--on-surface-dim); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker-hidden-title { padding: 14px 16px 4px; color: var(--on-surface-dim); font-size: 12px; }
 .dialog-overlay {
   position: fixed; inset: 0; z-index: 300;
   background: rgba(0, 0, 0, 0.6);
@@ -356,6 +380,7 @@ body {
 <script src="js/config.js"></script>
 <script src="js/schema.js"></script>
 <script src="js/sidefiles.js"></script>
+<script src="js/apppicker.js"></script>
 <script>
 // ==================== i18n ====================
 const LANGS = {
@@ -384,11 +409,22 @@ const LANGS = {
     "side.bypass": "Bypass Charging",
     "side.bypass.desc": "旁路充电配置.prop",
     "side.bypass_list": "Bypass Charging Apps",
-    "side.bypass_list.desc": "One package name per line.",
+    "side.bypass_list.desc": "Closed-loop bypass only starts while one of these apps is in the foreground or projecting to a car screen. Android Auto: pick Android Auto or the navigation app; CarWith: pick the map app (e.g. Baidu Maps).",
+    "side.bypass_list_empty": "The list is empty, so closed-loop bypass will never start. Pick apps under More → Bypass Charging Apps",
+    "picker.save": "Save",
+    "picker.search": "Search name or package",
+    "picker.show_system": "Show system apps",
+    "picker.hidden": "In the list but not shown above",
+    "picker.discard": "Discard unsaved changes?",
+    "picker.discard_yes": "Discard",
+    "picker.discard_no": "Keep editing",
+    "picker.selected": "{n} apps selected",
+    "picker.edit": "Edit",
+    "picker.load_fail": "Could not read app names; showing package names",
     "side.app_current": "Per-App Current Limit",
     "side.app_current.desc": "Package name and current (uA). Takes effect when Per-App Charging is on.",
     "side.no_thermal": "No-Thermal App List",
-    "side.no_thermal.desc": "One package name per line. Takes effect when Per-App No Thermal is on.",
+    "side.no_thermal.desc": "Takes effect when Per-App No Thermal is on.",
     "side.add_row": "+ Add app",
     "side.bad_pkg": "Invalid package name",
     "side.bad_current": "Current must be a positive integer",
@@ -540,11 +576,22 @@ const LANGS = {
     "side.bypass": "旁路充电",
     "side.bypass.desc": "旁路充电配置.prop。分应用旁路不开时使用全局旁路配置。",
     "side.bypass_list": "旁路充电名单",
-    "side.bypass_list.desc": "每行一个包名。",
+    "side.bypass_list.desc": "闭环旁路只在这些应用前台运行或投屏时进入。车机导航：Android Auto 勾 Android Auto 或导航应用；CarWith 勾地图应用（如百度地图）。",
+    "side.bypass_list_empty": "名单为空，闭环旁路不会进入。请到 附属配置 → 旁路充电名单 勾选应用",
+    "picker.save": "保存",
+    "picker.search": "搜索应用名或包名",
+    "picker.show_system": "显示系统应用",
+    "picker.hidden": "名单中但未在列表显示",
+    "picker.discard": "放弃未保存的改动？",
+    "picker.discard_yes": "放弃",
+    "picker.discard_no": "继续编辑",
+    "picker.selected": "已选 {n} 个应用",
+    "picker.edit": "编辑",
+    "picker.load_fail": "读取应用名失败，只显示包名",
     "side.app_current": "分应用调速",
     "side.app_current.desc": "包名 + 限制电流 (uA)。需在主要配置里开启「分应用调速」。",
     "side.no_thermal": "无温控应用名单",
-    "side.no_thermal.desc": "每行一个包名。需在主要配置里开启「指定应用无温控」。",
+    "side.no_thermal.desc": "需在主要配置里开启「指定应用无温控」。",
     "side.add_row": "+ 添加应用",
     "side.bad_pkg": "包名格式不正确",
     "side.bad_current": "电流必须是正整数",
@@ -1266,7 +1313,7 @@ async function loadSideFiles() {
 
 function sideContent(st) {
   if (st.spec.kind === "kv") return applyConfigValues(st.text, st.values);
-  if (st.spec.kind === "pkglist") return serializePkgList(st.list);
+  if (st.spec.kind === "pkglist") return serializePkgList(st.list, st.text);
   return serializePkgCurrent(st.rows);
 }
 
@@ -1291,14 +1338,19 @@ function checkSideFiles() {
 async function saveSideFiles() {
   for (const st of Object.values(sideState)) {
     if (!st.dirty) continue;
-    const content = sideContent(st);
-    const b64 = btoa(unescape(encodeURIComponent(content)));
-    const r = await execCmd('echo "' + b64 + '" | base64 -d > "' + modDir + "/" + st.spec.path + '" && ' +
-      'mkdir -p /data/adb/SetoSkins && echo "' + b64 + '" | base64 -d > "/data/adb/SetoSkins/' + st.spec.path + '"');
-    if (r.errno !== 0) return false;
-    st.text = content;
-    st.dirty = false;
+    if (!(await writeSideFile(st, sideContent(st)))) return false;
   }
+  return true;
+}
+
+// 写一个附属文件 (模块根 + 持久化目录); 成功后更新 st.text 并清掉 dirty
+async function writeSideFile(st, content) {
+  const b64 = btoa(unescape(encodeURIComponent(content)));
+  const r = await execCmd('echo "' + b64 + '" | base64 -d > "' + modDir + "/" + st.spec.path + '" && ' +
+    'mkdir -p /data/adb/SetoSkins && echo "' + b64 + '" | base64 -d > "/data/adb/SetoSkins/' + st.spec.path + '"');
+  if (r.errno !== 0) return false;
+  st.text = content;
+  st.dirty = false;
   return true;
 }
 
@@ -1372,17 +1424,225 @@ function renderSideKv(sec, st) {
       row.appendChild(input);
     }
     sec.appendChild(row);
+    // 闭环旁路开着但名单为空: 永远不会进入, 在开关下面提示
+    if (f.key === "闭环旁路" && st.values[f.key] === "true" && sideState.bypass_list && sideState.bypass_list.list.length === 0) {
+      const warn = document.createElement("div");
+      warn.className = "side-desc side-warn";
+      warn.textContent = t("side.bypass_list_empty");
+      sec.appendChild(warn);
+    }
   }
 }
 
+// 名单小节: 「已选 N 个应用」+ 编辑按钮, 点开全屏勾选列表 (openPicker), 由列表自己保存
 function renderSideList(sec, st) {
-  const ta = document.createElement("textarea");
-  ta.className = "app-list-textarea side-textarea";
-  ta.id = "side_" + st.spec.id;
-  ta.placeholder = "com.example.app";
-  ta.value = st.list.join("\n");
-  ta.addEventListener("input", function() { st.list = parsePkgList(this.value); st.dirty = true; });
-  sec.appendChild(ta);
+  const row = document.createElement("div");
+  row.className = "config-item";
+  const info = document.createElement("div");
+  info.className = "info";
+  const name = document.createElement("div");
+  name.className = "name";
+  name.textContent = t("picker.selected").replace("{n}", st.list.length);
+  info.appendChild(name);
+  row.appendChild(info);
+  const btn = document.createElement("button");
+  btn.className = "btn btn-secondary picker-edit";
+  btn.id = "side_" + st.spec.id;
+  btn.textContent = t("picker.edit");
+  btn.addEventListener("click", () => openPicker(st.spec.id));
+  row.appendChild(btn);
+  sec.appendChild(row);
+}
+
+// ==================== App Picker (应用勾选列表) ====================
+// pk: 当前打开的列表; pickerIcons: 本页面生命周期内的图标缓存 (包名 -> base64, 取不到为 "")
+let pk = null;
+const pickerIcons = new Map();
+
+async function openPicker(specId) {
+  const st = sideState[specId];
+  if (!st) return;
+  showLoading(true);
+  let apps = [];
+  let fallback = false;
+  const r = await execCmd(appsCommand(modDir));
+  if (r.errno === 0) apps = parseAppList(r.stdout);
+  if (!apps.length) {
+    // 没有 dex 或运行失败: 只显示包名, 不加载图标
+    fallback = true;
+    const u = await execCmd("pm list packages -3");
+    const s = await execCmd("pm list packages -s");
+    apps = parsePmList(u.stdout || "", false).concat(parsePmList(s.stdout || "", true));
+  }
+  showLoading(false);
+  pk = { st, apps, fallback, selected: new Set(st.list), added: [], showSystem: false, query: "", dirty: false,
+    queue: new Set(), timer: null, imgs: new Map(), observer: null };
+  buildPicker();
+}
+
+function buildPicker() {
+  const el = document.createElement("div");
+  el.className = "picker";
+  el.id = "picker";
+  el.innerHTML =
+    '<div class="picker-bar"><button class="picker-back">←</button><div class="picker-title"></div>' +
+    '<button class="btn btn-primary picker-save"></button></div>' +
+    '<div class="picker-tools"><input class="number-input picker-search" type="search">' +
+    '<div class="picker-sys"><span></span><label class="toggle"><input type="checkbox"><span class="slider"></span></label></div></div>' +
+    '<div class="picker-confirm hidden"><span></span><button class="btn btn-secondary picker-keep"></button>' +
+    '<button class="btn btn-primary picker-drop"></button></div>' +
+    '<div class="picker-note hidden"></div>' +
+    '<div class="picker-list"></div>';
+  el.querySelector(".picker-title").textContent = t("side." + pk.st.spec.id);
+  el.querySelector(".picker-save").textContent = t("picker.save");
+  el.querySelector(".picker-search").placeholder = t("picker.search");
+  el.querySelector(".picker-sys span").textContent = t("picker.show_system");
+  el.querySelector(".picker-confirm span").textContent = t("picker.discard");
+  el.querySelector(".picker-keep").textContent = t("picker.discard_no");
+  el.querySelector(".picker-drop").textContent = t("picker.discard_yes");
+  if (pk.fallback) {
+    const note = el.querySelector(".picker-note");
+    note.textContent = t("picker.load_fail");
+    note.classList.remove("hidden");
+  }
+  el.querySelector(".picker-back").addEventListener("click", () => {
+    if (pk.dirty) el.querySelector(".picker-confirm").classList.remove("hidden");
+    else closePicker();
+  });
+  el.querySelector(".picker-keep").addEventListener("click", () => el.querySelector(".picker-confirm").classList.add("hidden"));
+  el.querySelector(".picker-drop").addEventListener("click", closePicker);
+  el.querySelector(".picker-save").addEventListener("click", savePicker);
+  el.querySelector(".picker-search").addEventListener("input", function() { pk.query = this.value; renderPickerList(); });
+  el.querySelector(".picker-sys input").addEventListener("change", function() { pk.showSystem = this.checked; renderPickerList(); });
+  document.body.appendChild(el);
+  if (!pk.fallback && "IntersectionObserver" in window) {
+    pk.observer = new IntersectionObserver((entries) => {
+      for (const e of entries) {
+        if (!e.isIntersecting) continue;
+        pk.observer.unobserve(e.target);
+        queueIcon(e.target.dataset.pkg);
+      }
+    }, { root: el.querySelector(".picker-list") });
+  }
+  renderPickerList();
+}
+
+function pickerRow(pkg, label, checked) {
+  const row = document.createElement("label");
+  row.className = "picker-row";
+  const cb = document.createElement("input");
+  cb.type = "checkbox";
+  cb.checked = checked;
+  cb.addEventListener("change", function() {
+    if (this.checked) {
+      pk.selected.add(pkg);
+      if (!pk.st.list.includes(pkg) && !pk.added.includes(pkg)) pk.added.push(pkg);
+    } else {
+      pk.selected.delete(pkg);
+    }
+    pk.dirty = true;
+  });
+  row.appendChild(cb);
+  const img = document.createElement("img");
+  img.dataset.pkg = pkg;
+  img.alt = "";
+  row.appendChild(img);
+  const names = document.createElement("div");
+  names.className = "names";
+  if (label !== null) {
+    const l = document.createElement("div");
+    l.className = "label";
+    l.textContent = label;
+    names.appendChild(l);
+  }
+  const p = document.createElement("div");
+  p.className = "pkg";
+  p.textContent = pkg;
+  names.appendChild(p);
+  row.appendChild(names);
+  return { row, img };
+}
+
+// 只在打开、搜索、切换系统应用开关时重排; 勾选不重排, 免得行在手指下面跳走
+function renderPickerList() {
+  const list = document.querySelector("#picker .picker-list");
+  list.innerHTML = "";
+  if (pk.observer) pk.observer.disconnect();
+  pk.imgs = new Map();
+  const m = pickerRows(pk.apps, pk.selected, pk.showSystem, pk.query);
+  for (const r of m.rows) {
+    const { row, img } = pickerRow(r.pkg, r.label, r.checked);
+    list.appendChild(row);
+    if (pk.fallback) continue;
+    pk.imgs.set(r.pkg, img);
+    if (pickerIcons.has(r.pkg)) {
+      if (pickerIcons.get(r.pkg)) img.src = "data:image/png;base64," + pickerIcons.get(r.pkg);
+    } else if (pk.observer) {
+      pk.observer.observe(img);
+    }
+  }
+  if (m.hidden.length) {
+    const title = document.createElement("div");
+    title.className = "picker-hidden-title";
+    title.textContent = t("picker.hidden");
+    list.appendChild(title);
+    for (const pkg of m.hidden) list.appendChild(pickerRow(pkg, null, pk.selected.has(pkg)).row);
+  }
+}
+
+// 可见行的图标攒一批 (200ms 或 30 个) 再调一次 seto.Apps icons
+function queueIcon(pkg) {
+  if (pickerIcons.has(pkg)) return;
+  pk.queue.add(pkg);
+  if (pk.queue.size >= 30) flushIcons();
+  else if (!pk.timer) pk.timer = setTimeout(flushIcons, 200);
+}
+
+async function flushIcons() {
+  const cur = pk;
+  if (!cur) return;
+  clearTimeout(cur.timer);
+  cur.timer = null;
+  const batch = [...cur.queue];
+  cur.queue.clear();
+  if (!batch.length) return;
+  batch.forEach((p) => pickerIcons.set(p, "")); // 先占位, 避免重复请求
+  const r = await execCmd(iconsCommand(modDir, batch));
+  if (r.errno !== 0) return;
+  const icons = parseIcons(r.stdout);
+  for (const p of batch) {
+    const b64 = icons[p] || "";
+    pickerIcons.set(p, b64);
+    const img = cur.imgs.get(p);
+    if (b64 && img) img.src = "data:image/png;base64," + b64;
+  }
+}
+
+async function savePicker() {
+  const st = pk.st;
+  const list = pickerResult(st.list, pk.selected, pk.added);
+  showLoading(true);
+  if (!(await writeSideFile(st, serializePkgList(list, st.text)))) {
+    showLoading(false);
+    showToast(t("msg.save_fail"), true);
+    return;
+  }
+  st.list = list;
+  await execCmd('sh "' + modDir + '/lib/seto_launch.sh" restart "' + modDir + '" >/dev/null 2>&1');
+  showLoading(false);
+  closePicker();
+  renderSide();
+  showToast(t("msg.saved"));
+}
+
+function closePicker() {
+  if (pk) {
+    if (pk.observer) pk.observer.disconnect();
+    clearTimeout(pk.timer);
+  }
+  pk = null;
+  const el = document.getElementById("picker");
+  if (el) el.remove();
 }
 
 function renderSideRows(sec, st) {

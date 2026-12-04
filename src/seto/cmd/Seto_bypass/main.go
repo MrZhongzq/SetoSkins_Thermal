@@ -5,7 +5,9 @@
 package main
 
 import (
+	"context"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime"
@@ -20,6 +22,14 @@ func moduleRoot() string {
 		return filepath.Dir(filepath.Dir(exe)) // <模块根>/system/Seto_bypass
 	}
 	return "/data/adb/modules/SetoSkins"
+}
+
+// dumpsysDisplay 取 `dumpsys display` 的输出 (投屏虚拟屏的 owner 与亮灭), 最多等 5 秒。
+func dumpsysDisplay() (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "/system/bin/dumpsys", "display").Output()
+	return string(out), err
 }
 
 func main() {
@@ -56,6 +66,8 @@ func main() {
 		FlagPath:  "/dev/seto_bypass",
 		LogPath:   filepath.Join(root, "bypass.log"),
 		CfgPath:   filepath.Join(root, "旁路充电配置.prop"),
+		ListPath:  filepath.Join(root, "旁路充电名单.prop"),
+		Dumpsys:   dumpsysDisplay,
 		Minus:     sysfs.ReadMinus(filepath.Join(root, "system", "minus")),
 		Now:       time.Now,
 		Notify: func(text string) { // 不等 Toast 进程结束, 不阻塞控制循环

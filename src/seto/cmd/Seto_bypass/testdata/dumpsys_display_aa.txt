@@ -1,0 +1,15 @@
+DISPLAY MANAGER (dumpsys display)
+  mOnlyCode=false
+Display Devices: size=6
+  DisplayDeviceInfo{"内置屏幕": uniqueId="local:4630946545580055170", 1440 x 3200, modeId 1, renderFrameRate 120.0, type INTERNAL, address {port=130, model=0x40446d4d7ca9aa}, deviceProductInfo DeviceProductInfo{name=, manufacturerPnpId=QCM, productId=1, modelYear=null, manufactureDate=ManufactureDate{week=27, year=2006}, connectionToSinkType=0}, state ON, committedState ON, FLAG_ALLOWED_TO_BE_DEFAULT_DISPLAY, FLAG_ROTATES_WITH_CONTENT, FLAG_SECURE, FLAG_SUPPORTS_PROTECTED_BUFFERS}
+    mAdapter=LocalDisplayAdapter
+  DisplayDeviceInfo{"CarVirtualDeviceActivityVD": uniqueId="virtual:com.google.android.projection.gearhead,10367,CarVirtualDeviceActivityVD,2", 1 x 1, modeId 8, renderFrameRate 60.0, density 160, 160.0 x 160.0 dpi, touch VIRTUAL, rotation 0, type VIRTUAL, deviceProductInfo null, state ON, committedState UNKNOWN, owner com.google.android.projection.gearhead (uid 10367), frameRateOverride , FLAG_PRIVATE, FLAG_NEVER_BLANK, FLAG_OWN_CONTENT_ONLY}
+    mAdapter=VirtualDisplayAdapter
+  DisplayDeviceInfo{"TemplateCarFragment": uniqueId="virtual:com.google.android.projection.gearhead,10367,TemplateCarFragment,7", 1190 x 700, modeId 13, renderFrameRate 60.0, density 160, 160.0 x 160.0 dpi, touch NONE, rotation 0, type VIRTUAL, deviceProductInfo null, state OFF, committedState UNKNOWN, owner com.google.android.projection.gearhead (uid 10367), frameRateOverride , FLAG_PRIVATE, FLAG_NEVER_BLANK, FLAG_OWN_CONTENT_ONLY}
+    mAdapter=VirtualDisplayAdapter
+  DisplayDeviceInfo{"CarAppService": uniqueId="virtual:org.eu.zzqhmbb.nznavi,10608,CarAppService,8", 1190 x 700, modeId 14, renderFrameRate 60.0, density 160, 160.0 x 160.0 dpi, touch NONE, rotation 0, type VIRTUAL, deviceProductInfo null, state OFF, committedState UNKNOWN, owner org.eu.zzqhmbb.nznavi (uid 10608), frameRateOverride , FLAG_PRIVATE, FLAG_NEVER_BLANK, FLAG_OWN_CONTENT_ONLY}
+    mAdapter=VirtualDisplayAdapter
+  DisplayDeviceInfo{"navi-car": uniqueId="virtual:org.eu.zzqhmbb.nznavi,10608,navi-car,9", 1190 x 700, modeId 15, renderFrameRate 60.0, density 160, 160.0 x 160.0 dpi, touch NONE, rotation 0, type VIRTUAL, deviceProductInfo null, state ON, committedState UNKNOWN, owner org.eu.zzqhmbb.nznavi (uid 10608), frameRateOverride , FLAG_PRIVATE, FLAG_NEVER_BLANK, FLAG_OWN_CONTENT_ONLY}
+    mAdapter=VirtualDisplayAdapter
+  DisplayDeviceInfo{"screen-mirror": uniqueId="virtual:com.baidu.BaiduMap,10301,screen-mirror,12", 1080 x 2400, modeId 20, renderFrameRate 60.0, density 480, 480.0 x 480.0 dpi, touch NONE, rotation 0, type VIRTUAL, deviceProductInfo null, state OFF, committedState UNKNOWN, owner com.baidu.BaiduMap (uid 10301), frameRateOverride , FLAG_PRESENTATION}
+    mAdapter=VirtualDisplayAdapter

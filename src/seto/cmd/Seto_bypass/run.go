@@ -16,11 +16,13 @@ const (
 // Runner 把 Controller 接到真实 (或测试里模拟的) 设备上。
 type Runner struct {
 	Sys       sysfs.Sys
-	StatePath string // /data/adb/SetoSkins/bypass_state
-	FlagPath  string // /dev/seto_bypass, 旁路中为 1, 供 Seto_desc 显示
-	LogPath   string // <模块根>/bypass.log
-	CfgPath   string // <模块根>/旁路充电配置.prop
-	Minus     int    // current_now 符号约定, 见 sysfs.ReadMinus
+	StatePath string                 // /data/adb/SetoSkins/bypass_state
+	FlagPath  string                 // /dev/seto_bypass, 旁路中为 1, 供 Seto_desc 显示
+	LogPath   string                 // <模块根>/bypass.log
+	CfgPath   string                 // <模块根>/旁路充电配置.prop
+	ListPath  string                 // <模块根>/旁路充电名单.prop, 只有名单应用在前台 / 投屏时才进入
+	Dumpsys   func() (string, error) // `dumpsys display` 的输出; nil 时视为没有虚拟屏
+	Minus     int                    // current_now 符号约定, 见 sysfs.ReadMinus
 	Now       func() time.Time
 	Sleep     func(time.Duration) // 主程序里会被 stop 打断
 	Notify    func(string)        // 进入 / 退出时弹 Toast; nil 时不弹
@@ -47,6 +49,18 @@ func (r *Runner) Run(stop <-chan struct{}) error {
 		return nil
 	}
 	ctrl := NewController(cfg)
+	det := &AppDetector{Sys: r.Sys, Dumpsys: r.Dumpsys, Now: r.Now}
+	apps := LoadPkgList(r.ListPath)
+	emptyLogged := false
+	checkList := func() {
+		if len(apps) > 0 {
+			emptyLogged = false
+		} else if cfg.Enabled && !cfg.LegacyOn && !emptyLogged {
+			emptyLogged = true
+			r.logf("list_empty: 旁路充电名单为空, 闭环旁路不会进入")
+		}
+	}
+	checkList()
 	var mode os.FileMode = 0444
 	lastCfg := r.Now()
 	for {
@@ -62,6 +76,8 @@ func (r *Runner) Run(stop <-chan struct{}) error {
 			lastCfg = r.Now()
 			cfg = LoadConfig(r.CfgPath)
 			ctrl.SetConfig(cfg)
+			apps = LoadPkgList(r.ListPath)
+			checkList()
 		}
 		if !ctrl.Active() && statePending(r.StatePath) {
 			// 上次退出时恢复失败: 先重试, 成功前不进入 (否则会把旁路值当成原值存下来)
@@ -73,6 +89,9 @@ func (r *Runner) Run(stop <-chan struct{}) error {
 			}
 		}
 		s := toSample(r.Sys.ReadCharger(), r.Minus)
+		if ctrl.NeedsApp(s) {
+			s.AppHit = det.Hit(apps, ctrl.Active())
+		}
 		if !r.apply(ctrl.Step(s), s, cfg, &mode) {
 			ctrl.AbortEnter()
 		}
@@ -114,8 +133,12 @@ func (r *Runner) apply(a Action, s Sample, cfg Config, mode *os.FileMode) bool {
 		r.Notify(text)
 	}
 	if a.Reason != "" {
-		r.logf(fmt.Sprintf("%s fcc=%d batt=%dmA cp=%dmA temp=%d.%d soc=%d ccl=%d type=%s",
-			a.Reason, a.FCC, s.BattUA/1000, s.CPMA, s.TempDeci/10, s.TempDeci%10, s.SOC, s.CCL, s.RealType))
+		line := fmt.Sprintf("%s fcc=%d batt=%dmA cp=%dmA temp=%d.%d soc=%d ccl=%d type=%s",
+			a.Reason, a.FCC, s.BattUA/1000, s.CPMA, s.TempDeci/10, s.TempDeci%10, s.SOC, s.CCL, s.RealType)
+		if a.Hit != "" {
+			line += " hit=" + a.Hit
+		}
+		r.logf(line)
 	}
 	return true
 }

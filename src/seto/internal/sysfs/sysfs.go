@@ -71,12 +71,25 @@ func (s Sys) ScreenOn() bool {
 }
 
 // ManagerForeground: top-app cgroup 里有进程名等于某个包名, 或是它的子进程 (包名:xxx)。
-func (s Sys) ManagerForeground(pkgs []string) bool {
-	b, err := os.ReadFile(s.path("/dev/cpuset/top-app/cgroup.procs"))
-	if err != nil {
-		return false
+func (s Sys) ManagerForeground(pkgs []string) bool { return s.TopAppPackage(pkgs) != "" }
+
+// top-app 的两个 cgroup: 调度优化模块 (如 asoul_affinity_opt) 会把游戏挪进自己的 cpuset,
+// 但 cpu 控制器 (cpuctl) 仍是 top-app, 所以两处都查
+var topAppProcs = []string{"/dev/cpuset/top-app/cgroup.procs", "/dev/cpuctl/top-app/cgroup.procs"}
+
+// TopAppPackage 返回 top-app cgroup 里第一个命中的包名 (进程名等于包名或以「包名:」开头), 没有返回 ""。
+// 熄屏后原前台应用会被移出 top-app (2026-12-04 实测), 所以熄屏时不会命中。
+func (s Sys) TopAppPackage(pkgs []string) string {
+	if len(pkgs) == 0 {
+		return ""
 	}
-	for _, pid := range strings.Fields(string(b)) {
+	var pids []string
+	for _, f := range topAppProcs {
+		if b, err := os.ReadFile(s.path(f)); err == nil {
+			pids = append(pids, strings.Fields(string(b))...)
+		}
+	}
+	for _, pid := range pids {
 		cmd, err := os.ReadFile(s.path("/proc/" + pid + "/cmdline"))
 		if err != nil {
 			continue // 进程已退出
@@ -87,11 +100,11 @@ func (s Sys) ManagerForeground(pkgs []string) bool {
 		name := string(cmd)
 		for _, p := range pkgs {
 			if name == p || strings.HasPrefix(name, p+":") {
-				return true
+				return p
 			}
 		}
 	}
-	return false
+	return ""
 }
 
 // ReadMinus 读电流符号覆盖文件: 内容为 1 时返回 1, 其余一律 -1 (负为充电)。

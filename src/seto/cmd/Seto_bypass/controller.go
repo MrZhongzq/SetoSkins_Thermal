@@ -15,6 +15,7 @@ const (
 	cpDropSamples     = 2       // 调低后几轮内电荷泵掉线几次就抬下限
 	cpGoneExitSamples = 3       // 目标已在上限仍掉线几次就退出
 	extMismatchRounds = 2       // 读回连续几轮不一致算外部改写
+	leaveGraceRounds  = 10      // 名单应用连续几轮没命中就退出 (10 × 3 秒 = 30 秒)
 
 	activeInterval = 3 * time.Second
 	idleInterval   = 10 * time.Second
@@ -31,6 +32,9 @@ type Sample struct {
 	SOC         int
 	BattUA      int64
 	SceneBypass bool // Scene 的旁路在工作
+	// AppHit: 名单应用命中来源 "top:<包>" / "vd:<包>", "" 为没有命中 (见 apphit.go)。
+	// 只在 NeedsApp 为 true 时由 I/O 层检测, 否则为 ""。
+	AppHit string
 }
 
 // Action 是控制器要求 I/O 层做的事。
@@ -44,6 +48,7 @@ type Action struct {
 	FCC0   int64 // Enter 时: 进入前的 FCC, 写进状态文件供异常恢复
 	Exit   bool
 	Reason string
+	Hit    string // Enter / left_scene 时: 名单命中来源, 写进日志
 }
 
 type direction int
@@ -74,6 +79,8 @@ type Controller struct {
 	round       int // 旁路中的轮数
 	downRound   int // 最近一次调低是第几轮
 	cpLow       int
+	appMiss     int    // 旁路中名单应用连续没命中的轮数
+	lastHit     string // 旁路中最近一次命中来源
 }
 
 func NewController(cfg Config) *Controller { return &Controller{cfg: cfg} }
@@ -90,10 +97,17 @@ func (c *Controller) Interval() time.Duration {
 
 func (c *Controller) usable() bool { return c.cfg.Enabled && !c.cfg.LegacyOn }
 
-func (c *Controller) eligible(s Sample) bool {
+// baseEligible: 除名单命中外的进入条件
+func (c *Controller) baseEligible(s Sample) bool {
 	return c.usable() && !c.blocked && s.Online && s.RealType == "PD_PPS" && s.CPMA > cpOnMA &&
 		s.TempDeci >= c.cfg.EnterDeci && s.SOC >= c.cfg.MinSOC && !s.SceneBypass
 }
+
+func (c *Controller) eligible(s Sample) bool { return c.baseEligible(s) && s.AppHit != "" }
+
+// NeedsApp: 本轮是否要检测名单应用。旁路中每轮都要; 未旁路时只在其余条件都满足时才查,
+// 免得平时 (尤其是 dumpsys) 白白耗电。
+func (c *Controller) NeedsApp(s Sample) bool { return c.active || c.baseEligible(s) }
 
 func (c *Controller) Step(s Sample) Action {
 	if !s.Online {
@@ -128,7 +142,8 @@ func (c *Controller) stepIdle(s Sample) Action {
 	c.target = clamp(initTargetUA, c.floor, c.cap)
 	c.lastCCL = s.CCL
 	c.mismatch, c.cpLow, c.lastDir, c.levelMoved, c.round = 0, 0, dirNone, false, 0
-	return c.write(Action{Enter: true, FCC0: s.FCC, Reason: "enter"})
+	c.appMiss, c.lastHit = 0, s.AppHit
+	return c.write(Action{Enter: true, FCC0: s.FCC, Reason: "enter", Hit: s.AppHit})
 }
 
 func (c *Controller) stepActive(s Sample) Action {
@@ -150,6 +165,15 @@ func (c *Controller) stepActive(s Sample) Action {
 		return c.exit("scene", false)
 	case s.TempDeci < c.cfg.EnterDeci-10:
 		return c.exit("cooled", false)
+	}
+
+	// 离开场景: 名单应用连续 leaveGraceRounds 轮没命中才退出 (切出去回条消息不算)
+	if s.AppHit != "" {
+		c.appMiss, c.lastHit = 0, s.AppHit
+	} else if c.appMiss++; c.appMiss >= leaveGraceRounds {
+		a := c.exit("left_scene", false)
+		a.Hit = c.lastHit
+		return a
 	}
 
 	if s.CPMA <= cpOffMA {
