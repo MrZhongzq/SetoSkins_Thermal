@@ -30,6 +30,11 @@ test("parsePkgList of upstream template without newline", () => {
   assert.deepEqual(S.parsePkgList("#填包名"), []);
 });
 
+test("pickerSave keeps hidden packages and header", () => {
+  assert.equal(S.serializePkgList(["com.a.b", "gone.app"], "#填包名\n#第二行\ncom.old\n"), "#填包名\n#第二行\ncom.a.b\ngone.app\n");
+  assert.equal(S.serializePkgList(["com.a.b"], "#填包名"), "#填包名\ncom.a.b\n");
+});
+
 test("serializePkgList keeps order, one per line", () => {
   assert.equal(S.serializePkgList(["com.b.c", "com.a.b", "com.b.c"]), "com.b.c\ncom.a.b\n");
   assert.equal(S.serializePkgList([]), "");
