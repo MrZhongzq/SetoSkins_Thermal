@@ -53,11 +53,11 @@ function dexPick(modDir) {
 }
 
 function appsCommand(modDir) {
-  return dexPick(modDir) + 'CLASSPATH="$D" app_process /system/bin seto.Apps list';
+  return dexPick(modDir) + 'CLASSPATH="$D" timeout 20 app_process /system/bin seto.Apps list';
 }
 
 function iconsCommand(modDir, pkgs) {
-  return dexPick(modDir) + 'CLASSPATH="$D" app_process /system/bin seto.Apps icons ' + ICON_CACHE + " " + pkgs.join(" ");
+  return dexPick(modDir) + 'CLASSPATH="$D" timeout 20 app_process /system/bin seto.Apps icons ' + ICON_CACHE + " " + pkgs.join(" ");
 }
 
 // seto.Apps icons: 每行 包名\tbase64 (取不到为空)

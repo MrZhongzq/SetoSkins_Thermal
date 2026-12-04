@@ -62,6 +62,13 @@ test("appsCommand tries mounted dex then module dex", () => {
   assert.ok(at("exit 3") < at("seto.Apps list"), "must bail out before running: " + cmd);
 });
 
+// app_process 卡住时 ksu.exec 永不回调, 加载遮罩会一直挡住 WebUI: 必须有超时
+test("seto.Apps commands are bounded by a timeout", () => {
+  for (const cmd of [P.appsCommand("/m"), P.iconsCommand("/m", ["a.b"])]) {
+    assert.match(cmd, /timeout 20 app_process /, cmd);
+  }
+});
+
 test("iconsCommand passes cache dir and packages", () => {
   const cmd = P.iconsCommand("/data/adb/modules/SetoSkins", ["a.b", "c.d"]);
   assert.ok(cmd.includes("seto.Apps icons /data/adb/SetoSkins/icons a.b c.d"), cmd);
