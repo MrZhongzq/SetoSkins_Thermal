@@ -41,6 +41,8 @@
 ## 实测依据（2026-12-04，Xiaomi 14 Pro / HyperOS，Android Auto 用 DHU 模拟）
 
 - **熄屏时 `/dev/cpuset/top-app/cgroup.procs` 里只剩 `system_server` 和输入法**，原来的前台应用会被移出。所以「进程在 top-app」天然排除熄屏场景。
+- **（2026-12-05 补）调度优化模块会改 cpuset**：装了 `asoul_affinity_opt` 时，原神在前台（`topResumedActivity` 是它），cpuset 却是 `/asopt/7c`，不在 `cpuset/top-app`；cpu 控制器仍是 `cpu:/top-app`。因此前台判断同时读 `/dev/cpuset/top-app` 和 `/dev/cpuctl/top-app`。熄屏后原神也会移出 `cpuctl/top-app`，而它的 `oom_score_adj` 熄屏后仍为 0，所以不能拿 oom 值当前台信号。
+- **（2026-12-05 真机端到端）**：原神在前台、45.2℃、PPS 时进入，日志 `hit=top:com.miHoYo.Yuanshen`；熄屏后 41 秒以 `left_scene` 退出，FCC 恢复为进入前的 3A。
 - **AA 的导航应用不在 top-app**。Navi（Car App Library 应用）在 AA 里导航时，进程一直处于 `/foreground` cpuset，`oom_score_adj=50`。亮屏或熄屏、全屏或小窗、开始或退出导航，这些值都不变。所以「前台」判断不了车机。
 - **投屏时有属于各应用的虚拟屏**。`dumpsys display` 里有若干 `uniqueId="virtual:<包名>,<uid>,<名称>,<id>"`、`type VIRTUAL` 的条目，每条带 `state ON|OFF`。AA 连接时：
   - `com.google.android.projection.gearhead` 有多块 ON 的屏（`CarVirtualDeviceActivityVD`、`Dashboard`、`GhFacetBar` 等）；
