@@ -1,12 +1,16 @@
 package main
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 var cfgOn = Config{Enabled: true, EnterDeci: 410, MinSOC: 20}
 
 // hot: 插着小米充电器、电荷泵在工作、电池 46℃, 满足进入条件
 func hot() Sample {
-	return Sample{Online: true, RealType: "PD_PPS", CPMA: 1500, FCC: 3000000, CCL: 10, TempDeci: 460, SOC: 60}
+	return Sample{Online: true, RealType: "PD_PPS", CPMA: 1500, FCC: 3000000, CCL: 10, TempDeci: 460, SOC: 60,
+		AppHit: "top:com.miHoYo.Yuanshen"}
 }
 
 // enter 连续喂 3 次 hot, 返回进入旁路后的控制器 (已写 2000000)
@@ -442,5 +446,106 @@ func TestStepAdaptiveFloorNeedsRecentDown(t *testing.T) {
 		if a := c.Step(low); a.Reason == "floor_raised" || a.Exit {
 			t.Fatalf("stale down step must not raise the floor: %+v", a)
 		}
+	}
+}
+
+func TestStepNoEnterWithoutAppHit(t *testing.T) {
+	c := NewController(cfgOn)
+	s := hot()
+	s.AppHit = ""
+	for i := 0; i < 5; i++ {
+		if a := c.Step(s); a.Enter || a.Write {
+			t.Fatalf("entered without app hit: %+v", a)
+		}
+	}
+}
+
+func TestEnterCarriesHit(t *testing.T) {
+	c := NewController(cfgOn)
+	var a Action
+	for i := 0; i < 3; i++ {
+		a = c.Step(hot())
+	}
+	if !a.Enter || a.Hit != "top:com.miHoYo.Yuanshen" {
+		t.Fatalf("enter action: %+v", a)
+	}
+}
+
+func TestNeedsApp(t *testing.T) {
+	c := NewController(cfgOn)
+	s := hot()
+	s.AppHit = ""
+	if !c.NeedsApp(s) {
+		t.Error("all other conditions met: should need app check")
+	}
+	cold := s
+	cold.TempDeci = 399
+	if c.NeedsApp(cold) {
+		t.Error("too cold: no need to check apps")
+	}
+	off := s
+	off.Online = false
+	if c.NeedsApp(off) {
+		t.Error("unplugged: no need to check apps")
+	}
+	c = enter(t)
+	if !c.NeedsApp(cold) {
+		t.Error("active: always check apps")
+	}
+}
+
+func missed() Sample {
+	s := settled(2000000, 0)
+	s.AppHit = ""
+	return s
+}
+
+func TestLeftSceneAfterGrace(t *testing.T) {
+	c := enter(t)
+	for i := 1; i < leaveGraceRounds; i++ {
+		if a := c.Step(missed()); a.Exit {
+			t.Fatalf("round %d exited early: %+v", i, a)
+		}
+	}
+	a := c.Step(missed())
+	if !a.Exit || a.Reason != "left_scene" || a.Hit != "top:com.miHoYo.Yuanshen" || a.FCC != 3000000 {
+		t.Fatalf("expected left_scene exit: %+v", a)
+	}
+	if leaveGraceRounds*activeInterval != 30*time.Second {
+		t.Fatalf("grace must be 30s, got %v", leaveGraceRounds*activeInterval)
+	}
+}
+
+func TestLeftSceneGraceResets(t *testing.T) {
+	c := enter(t)
+	for i := 0; i < leaveGraceRounds-1; i++ {
+		if a := c.Step(missed()); a.Exit {
+			t.Fatalf("exited: %+v", a)
+		}
+	}
+	if a := c.Step(settled(2000000, 0)); a.Exit {
+		t.Fatalf("hit round exited: %+v", a)
+	}
+	for i := 0; i < leaveGraceRounds-1; i++ {
+		if a := c.Step(missed()); a.Exit {
+			t.Fatalf("grace should have reset, exited at %d: %+v", i, a)
+		}
+	}
+}
+
+func TestReenterAfterLeftScene(t *testing.T) {
+	c := enter(t)
+	for i := 0; i < leaveGraceRounds; i++ {
+		c.Step(missed())
+	}
+	if c.Active() {
+		t.Fatal("should have left")
+	}
+	var a Action
+	for i := 0; i < 3; i++ {
+		a = c.Step(hot())
+	}
+	if !a.Enter {
+		t.Fatalf("left_scene must not block re-entry: %+v", a)
 	}
 }
