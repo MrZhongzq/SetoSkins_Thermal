@@ -17,6 +17,13 @@ const (
 	extMismatchRounds = 2       // 读回连续几轮不一致算外部改写
 	leaveGraceRounds  = 10      // 名单应用连续几轮没命中就退出 (10 × 3 秒 = 30 秒)
 
+	// releaseUA: 退出 / 崩溃恢复时写入的值, 用来「放开」我们的用户票。
+	// 驱动对 FCC 取各方投票 (温控档位 / 阶梯充电 / 高温保护 / 用户写入) 的最小值, 读数就是这个最小值,
+	// 写入的值作为用户票一直保留到拔线。写回进入前的读数等于凭空加一张票: 2026-12-14 真机退出写 3A 后,
+	// 温控 ccl 10→2 本该 12A, 读数一直 3A。写成上限后读数立刻变成档位表值 (12A), 真正的限流仍由其他票负责。
+	// 21.9A 是真机 ccl=0 时见过的最大读数。
+	releaseUA = 21900000
+
 	activeInterval = 3 * time.Second
 	idleInterval   = 10 * time.Second
 )
@@ -273,17 +280,14 @@ func (c *Controller) write(a Action) Action {
 	return a
 }
 
+// exit 放开用户票 (写 releaseUA), 不写回进入前的读数, 见 releaseUA 的说明
 func (c *Controller) exit(reason string, block bool) Action {
-	restore := c.fcc0
-	if c.cap > 0 && c.cap < restore {
-		restore = c.cap
-	}
 	c.active = false
 	c.eligibleRun = 0
 	if block {
 		c.blocked = true
 	}
-	return Action{Exit: true, Write: true, FCC: restore, Reason: reason}
+	return Action{Exit: true, Write: true, FCC: releaseUA, Reason: reason}
 }
 
 func clamp(v, lo, hi int64) int64 {

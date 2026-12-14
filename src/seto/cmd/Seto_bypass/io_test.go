@@ -126,7 +126,7 @@ func TestRecoverStateEvenWhenDisabled(t *testing.T) {
 	SaveState(f.state(), State{FCC0: 100000, Mode: 0444})
 	os.WriteFile(f.flag(), []byte("1"), 0644)
 	f.run(nil, 1)
-	if f.fcc() != 100000 || f.writable() || exists(f.state()) || exists(f.flag()) {
+	if f.fcc() != releaseUA || f.writable() || exists(f.state()) || exists(f.flag()) {
 		t.Fatalf("fcc=%d writable=%v state=%v flag=%v", f.fcc(), f.writable(), exists(f.state()), exists(f.flag()))
 	}
 }
@@ -146,7 +146,7 @@ func TestRunEntersAndExitsOnCool(t *testing.T) {
 	if during.fcc != 2000000 || !during.state || !during.flg {
 		t.Fatalf("while in bypass: %+v", during)
 	}
-	if f.fcc() != 3000000 || f.writable() || exists(f.state()) || exists(f.flag()) {
+	if f.fcc() != releaseUA || f.writable() || exists(f.state()) || exists(f.flag()) {
 		t.Fatalf("after cool: fcc=%d writable=%v state=%v flag=%v", f.fcc(), f.writable(), exists(f.state()), exists(f.flag()))
 	}
 	log, _ := os.ReadFile(f.log())
@@ -158,7 +158,7 @@ func TestRunEntersAndExitsOnCool(t *testing.T) {
 func TestRunRestoresOnStop(t *testing.T) {
 	f := newFake(t)
 	f.run(nil, 4) // 进入后第 4 次 sleep 时 stop
-	if f.fcc() != 3000000 || f.writable() || exists(f.state()) || exists(f.flag()) {
+	if f.fcc() != releaseUA || f.writable() || exists(f.state()) || exists(f.flag()) {
 		t.Fatalf("after stop: fcc=%d writable=%v state=%v flag=%v", f.fcc(), f.writable(), exists(f.state()), exists(f.flag()))
 	}
 	log, _ := os.ReadFile(f.log())
@@ -253,7 +253,7 @@ func TestRunRetriesFailedRestore(t *testing.T) {
 	if !stateAfterFail {
 		t.Fatal("state file must survive a failed restore")
 	}
-	if f.fcc() != 3000000 || f.writable() || exists(f.state()) {
+	if f.fcc() != releaseUA || f.writable() || exists(f.state()) {
 		t.Fatalf("retry should restore: fcc=%d writable=%v state=%v", f.fcc(), f.writable(), exists(f.state()))
 	}
 }
@@ -320,7 +320,19 @@ func TestRunListEmptiedWhileActive(t *testing.T) {
 		},
 	}, 30)
 	log := f.logText()
-	if !strings.Contains(log, "left_scene") || f.fcc() != 3000000 || exists(f.state()) {
+	if !strings.Contains(log, "left_scene") || f.fcc() != releaseUA || exists(f.state()) {
 		t.Fatalf("fcc=%d state=%v log=%s", f.fcc(), exists(f.state()), log)
+	}
+}
+
+// 崩溃恢复同理: 不写回状态文件里的 FCC0 (那只是当时的投票最小值), 而是放开用户票
+func TestRecoverReleasesUserVote(t *testing.T) {
+	f := newFake(t)
+	SaveState(f.state(), State{FCC0: 3000000, Mode: 0444})
+	f.sys().Chmod(fccNode, 0644)
+	f.set(fccNode[1:], "2000000")
+	Recover(f.sys(), f.state(), func(string) {})
+	if f.fcc() != releaseUA || exists(f.state()) {
+		t.Fatalf("recover must write releaseUA: fcc=%d state=%v", f.fcc(), exists(f.state()))
 	}
 }
