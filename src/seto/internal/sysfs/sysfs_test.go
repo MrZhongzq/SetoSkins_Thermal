@@ -77,6 +77,35 @@ func TestManagerForegroundSubprocessAndDeadPid(t *testing.T) {
 	}
 }
 
+func TestTopAppPackage(t *testing.T) {
+	root := t.TempDir()
+	put(t, root, "dev/cpuset/top-app/cgroup.procs", "11\n12\n13\n")
+	put(t, root, "proc/11/cmdline", "com.baidu.BaiduMapX\x00")
+	put(t, root, "proc/12/cmdline", "com.baidu.BaiduMap:remote\x00")
+	s := Sys{Root: root}
+	if got := s.TopAppPackage([]string{"com.baidu.BaiduMap"}); got != "com.baidu.BaiduMap" {
+		t.Fatalf("subprocess should hit, got %q", got)
+	}
+	put(t, root, "dev/cpuset/top-app/cgroup.procs", "11\n")
+	if got := s.TopAppPackage([]string{"com.baidu.BaiduMap"}); got != "" {
+		t.Fatalf("longer package name must not hit, got %q", got)
+	}
+}
+
+// 调度优化模块 (如 asoul_affinity_opt) 会把游戏挪进自己的 cpuset (/asopt/7c), 但 cpu 控制器
+// 仍在 /dev/cpuctl/top-app (2026-12-05 真机: 原神在前台, cpuset=/asopt/7c, cpu=/top-app)
+func TestTopAppPackageViaCpuctl(t *testing.T) {
+	root := t.TempDir()
+	put(t, root, "dev/cpuset/top-app/cgroup.procs", "99\n")
+	put(t, root, "dev/cpuctl/top-app/cgroup.procs", "99\n12842\n")
+	put(t, root, "proc/99/cmdline", "system_server\x00")
+	put(t, root, "proc/12842/cmdline", "com.miHoYo.Yuanshen\x00")
+	s := Sys{Root: root}
+	if got := s.TopAppPackage([]string{"com.miHoYo.Yuanshen"}); got != "com.miHoYo.Yuanshen" {
+		t.Fatalf("game moved out of cpuset top-app must still hit via cpuctl, got %q", got)
+	}
+}
+
 func TestReadMinus(t *testing.T) {
 	dir := t.TempDir()
 	cases := map[string]int{"1\n": 1, "-1": -1, "": -1, "abc": -1, " 1 ": 1}

@@ -30,6 +30,11 @@ test("parsePkgList of upstream template without newline", () => {
   assert.deepEqual(S.parsePkgList("#填包名"), []);
 });
 
+test("pickerSave keeps hidden packages and header", () => {
+  assert.equal(S.serializePkgList(["com.a.b", "gone.app"], "#填包名\n#第二行\ncom.old\n"), "#填包名\n#第二行\ncom.a.b\ngone.app\n");
+  assert.equal(S.serializePkgList(["com.a.b"], "#填包名"), "#填包名\ncom.a.b\n");
+});
+
 test("serializePkgList keeps order, one per line", () => {
   assert.equal(S.serializePkgList(["com.b.c", "com.a.b", "com.b.c"]), "com.b.c\ncom.a.b\n");
   assert.equal(S.serializePkgList([]), "");
@@ -93,6 +98,26 @@ test("bypass kv fields match upstream 旁路充电配置.prop", () => {
   const tpl = parseConfig(fs.readFileSync(path.join(ROOT, "SetoSkins/旁路充电配置.prop"), "utf8"));
   const bypass = SIDE_FILES.find((f) => f.kind === "kv");
   assert.deepEqual(bypass.fields.map((f) => f.key).sort(), Object.keys(tpl).sort());
+});
+
+test("picker i18n keys exist in en and zh-CN", () => {
+  const keys = ["picker.save", "picker.search", "picker.show_system", "picker.hidden", "picker.discard",
+    "picker.selected", "picker.edit", "picker.load_fail", "side.bypass_list_empty"];
+  for (const lang of ["en", "zh-CN"]) {
+    const start = HTML.indexOf(`"${lang}": {`);
+    const block = HTML.slice(start, HTML.indexOf("\n  }", start));
+    assert.deepEqual(keys.filter((k) => !block.includes(`"${k}":`)), [], lang);
+  }
+});
+
+test("index.html loads apppicker.js before the inline script", () => {
+  const tag = HTML.indexOf('<script src="js/apppicker.js"></script>');
+  assert.ok(tag > 0);
+  assert.ok(tag < HTML.search(/<script>\r?\n/));
+});
+
+test("pkglist sections no longer use a textarea", () => {
+  assert.ok(!HTML.includes("side-textarea"));
 });
 
 test("side file labels exist in en and zh-CN", () => {

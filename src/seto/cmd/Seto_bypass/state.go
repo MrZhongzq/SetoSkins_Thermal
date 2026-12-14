@@ -39,8 +39,8 @@ func LoadState(path string) (State, bool) {
 	return State{FCC0: fcc, Mode: os.FileMode(mode)}, true
 }
 
-// Recover: 状态文件存在说明上次没走完退出流程, 把 FCC 和权限恢复成进入前。
-// 只有 FCC 写回成功才删除状态文件, 失败时留着下一轮 / 下次启动再试。
+// Recover: 状态文件存在说明上次没走完退出流程: 放开 FCC 用户票 (写 releaseUA), 权限恢复成进入前。
+// 只有 FCC 写入成功才删除状态文件, 失败时留着下一轮 / 下次启动再试。
 func Recover(sys sysfs.Sys, statePath string, logf func(string)) {
 	if st, ok, err := restoreState(sys, statePath); ok {
 		logf(fmt.Sprintf("recover fcc=%d mode=%o err=%v", st.FCC0, st.Mode, err))
@@ -60,7 +60,8 @@ func restoreState(sys sysfs.Sys, statePath string) (State, bool, error) {
 		os.Remove(statePath) // 损坏的状态文件也清掉
 		return st, false, nil
 	}
-	err := sys.WriteInt(fccNode, st.FCC0)
+	// 不写回 FCC0: 那只是当时各方投票的最小值, 写回会变成一张锁死的用户票
+	err := sys.WriteInt(fccNode, releaseUA)
 	if err == nil {
 		os.Remove(statePath)
 	}

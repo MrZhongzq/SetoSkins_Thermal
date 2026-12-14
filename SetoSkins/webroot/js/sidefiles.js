@@ -25,8 +25,15 @@ function parsePkgList(text) {
   return [...new Set(contentLines(text))];
 }
 
-function serializePkgList(list) {
-  return [...new Set(list.map((s) => s.trim()).filter(Boolean))].map((p) => p + "\n").join("");
+// prevText: 原文件内容, 保留它开头连续的 # 注释行 (如上游模板的「#填包名」)
+function serializePkgList(list, prevText = "") {
+  const header = [];
+  for (const l of String(prevText).split("\n")) {
+    const line = l.replace(/\r$/, "");
+    if (!line.trim().startsWith("#")) break;
+    header.push(line + "\n");
+  }
+  return header.join("") + [...new Set(list.map((s) => s.trim()).filter(Boolean))].map((p) => p + "\n").join("");
 }
 
 // 返回 [{ row, code: "bad_pkg" | "bad_current" }], 整行为空的忽略

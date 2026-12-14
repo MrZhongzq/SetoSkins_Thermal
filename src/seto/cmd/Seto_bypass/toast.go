@@ -39,6 +39,8 @@ func toastText(a Action, s Sample, cfg Config) string {
 		return "已退出闭环旁路：温控上限过低，本次插电不再进入"
 	case "config":
 		return "已退出闭环旁路：功能已关闭"
+	case "left_scene":
+		return "已退出闭环旁路：已离开名单应用"
 	}
 	return ""
 }

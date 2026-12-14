@@ -1,12 +1,16 @@
 package main
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 var cfgOn = Config{Enabled: true, EnterDeci: 410, MinSOC: 20}
 
 // hot: 插着小米充电器、电荷泵在工作、电池 46℃, 满足进入条件
 func hot() Sample {
-	return Sample{Online: true, RealType: "PD_PPS", CPMA: 1500, FCC: 3000000, CCL: 10, TempDeci: 460, SOC: 60}
+	return Sample{Online: true, RealType: "PD_PPS", CPMA: 1500, FCC: 3000000, CCL: 10, TempDeci: 460, SOC: 60,
+		AppHit: "top:com.miHoYo.Yuanshen"}
 }
 
 // enter 连续喂 3 次 hot, 返回进入旁路后的控制器 (已写 2000000)
@@ -194,8 +198,8 @@ func TestStepExternalRewriteLowersCap(t *testing.T) {
 	x := settled(last, 0)
 	x.CCL = 11
 	x.Online = false
-	if a := c.Step(x); !a.Exit || a.FCC != 2500000 {
-		t.Fatalf("exit should restore min(fcc0, cap)=2500000: %+v", a)
+	if a := c.Step(x); !a.Exit || a.FCC != releaseUA {
+		t.Fatalf("exit releases the user vote, not min(fcc0, cap): %+v", a)
 	}
 }
 
@@ -252,8 +256,8 @@ func TestStepFloorOverCapExitsAndBlocks(t *testing.T) {
 	low.CPMA = 50
 	c.Step(low)
 	a := c.Step(low) // floor = 2000000 > cap 1800000
-	if !a.Exit || a.Reason != "floor_over_cap" || a.FCC != 1800000 {
-		t.Fatalf("want exit floor_over_cap restoring 1800000: %+v", a)
+	if !a.Exit || a.Reason != "floor_over_cap" || a.FCC != releaseUA {
+		t.Fatalf("want exit floor_over_cap releasing the user vote: %+v", a)
 	}
 	for i := 0; i < 5; i++ {
 		if x := c.Step(s); x.Enter {
@@ -285,7 +289,7 @@ func TestStepExitReasons(t *testing.T) {
 		s := settled(2000000, 0)
 		brk(&s)
 		a := c.Step(s)
-		if !a.Exit || a.Reason != want || a.FCC != 3000000 || c.Active() {
+		if !a.Exit || a.Reason != want || a.FCC != releaseUA || c.Active() {
 			t.Errorf("%s: %+v active=%v", want, a, c.Active())
 		}
 	}
@@ -337,8 +341,8 @@ func TestStepExitRestoresMinFcc0Cap(t *testing.T) {
 	c := enter(t)
 	s := settled(2000000, 0)
 	s.Online = false
-	if a := c.Step(s); a.FCC != 3000000 {
-		t.Fatalf("restore fcc0 when cap unchanged: %+v", a)
+	if a := c.Step(s); a.FCC != releaseUA {
+		t.Fatalf("exit must release the user vote: %+v", a)
 	}
 }
 
@@ -362,8 +366,8 @@ func TestStepReadFailureIsNotExternal(t *testing.T) {
 	}
 	x := settled(last, 0)
 	x.Online = false
-	if a := c.Step(x); !a.Exit || a.FCC != 3000000 {
-		t.Fatalf("exit must restore 3000000: %+v", a)
+	if a := c.Step(x); !a.Exit || a.FCC != releaseUA {
+		t.Fatalf("exit must release the user vote: %+v", a)
 	}
 }
 
@@ -442,5 +446,122 @@ func TestStepAdaptiveFloorNeedsRecentDown(t *testing.T) {
 		if a := c.Step(low); a.Reason == "floor_raised" || a.Exit {
 			t.Fatalf("stale down step must not raise the floor: %+v", a)
 		}
+	}
+}
+
+func TestStepNoEnterWithoutAppHit(t *testing.T) {
+	c := NewController(cfgOn)
+	s := hot()
+	s.AppHit = ""
+	for i := 0; i < 5; i++ {
+		if a := c.Step(s); a.Enter || a.Write {
+			t.Fatalf("entered without app hit: %+v", a)
+		}
+	}
+}
+
+func TestEnterCarriesHit(t *testing.T) {
+	c := NewController(cfgOn)
+	var a Action
+	for i := 0; i < 3; i++ {
+		a = c.Step(hot())
+	}
+	if !a.Enter || a.Hit != "top:com.miHoYo.Yuanshen" {
+		t.Fatalf("enter action: %+v", a)
+	}
+}
+
+func TestNeedsApp(t *testing.T) {
+	c := NewController(cfgOn)
+	s := hot()
+	s.AppHit = ""
+	if !c.NeedsApp(s) {
+		t.Error("all other conditions met: should need app check")
+	}
+	cold := s
+	cold.TempDeci = 399
+	if c.NeedsApp(cold) {
+		t.Error("too cold: no need to check apps")
+	}
+	off := s
+	off.Online = false
+	if c.NeedsApp(off) {
+		t.Error("unplugged: no need to check apps")
+	}
+	c = enter(t)
+	if !c.NeedsApp(cold) {
+		t.Error("active: always check apps")
+	}
+}
+
+func missed() Sample {
+	s := settled(2000000, 0)
+	s.AppHit = ""
+	return s
+}
+
+func TestLeftSceneAfterGrace(t *testing.T) {
+	c := enter(t)
+	for i := 1; i < leaveGraceRounds; i++ {
+		if a := c.Step(missed()); a.Exit {
+			t.Fatalf("round %d exited early: %+v", i, a)
+		}
+	}
+	a := c.Step(missed())
+	if !a.Exit || a.Reason != "left_scene" || a.Hit != "top:com.miHoYo.Yuanshen" || a.FCC != releaseUA {
+		t.Fatalf("expected left_scene exit: %+v", a)
+	}
+	if leaveGraceRounds*activeInterval != 30*time.Second {
+		t.Fatalf("grace must be 30s, got %v", leaveGraceRounds*activeInterval)
+	}
+}
+
+func TestLeftSceneGraceResets(t *testing.T) {
+	c := enter(t)
+	for i := 0; i < leaveGraceRounds-1; i++ {
+		if a := c.Step(missed()); a.Exit {
+			t.Fatalf("exited: %+v", a)
+		}
+	}
+	if a := c.Step(settled(2000000, 0)); a.Exit {
+		t.Fatalf("hit round exited: %+v", a)
+	}
+	for i := 0; i < leaveGraceRounds-1; i++ {
+		if a := c.Step(missed()); a.Exit {
+			t.Fatalf("grace should have reset, exited at %d: %+v", i, a)
+		}
+	}
+}
+
+func TestReenterAfterLeftScene(t *testing.T) {
+	c := enter(t)
+	for i := 0; i < leaveGraceRounds; i++ {
+		c.Step(missed())
+	}
+	if c.Active() {
+		t.Fatal("should have left")
+	}
+	var a Action
+	for i := 0; i < 3; i++ {
+		a = c.Step(hot())
+	}
+	if !a.Enter {
+		t.Fatalf("left_scene must not block re-entry: %+v", a)
+	}
+}
+
+// 驱动对 FCC 取各方投票 (温控档位 / 阶梯充电 / 高温保护 / 用户写入) 的最小值, 读数就是这个最小值。
+// 退出时写回进入前的读数等于凭空加一张用户票, 之后温控降档也放不开 (2026-12-14 真机: 退出写 3A 后
+// ccl 10→2 本该 12A, 读数一直 3A, 要拔线才恢复)。退出必须把用户票写成上限 releaseUA。
+func TestExitReleasesUserVote(t *testing.T) {
+	c := enter(t)
+	cold := settled(2000000, 0)
+	cold.TempDeci = 399
+	a := c.Step(cold)
+	if !a.Exit || a.FCC != releaseUA {
+		t.Fatalf("exit must write releaseUA (%d), got %+v", releaseUA, a)
+	}
+	if c.Exit("stop").Write {
+		t.Fatal("not active any more: Exit must be a no-op")
 	}
 }

@@ -18,6 +18,8 @@ type fakeDevice struct {
 
 	notify    func(string) // 为 nil 时不弹
 	statePath string       // 非空时代替默认状态文件路径
+	dumpsys   string       // Dumpsys 的输出
+	clock     time.Time    // 假时钟: 每次 Sleep 前进 d
 }
 
 func newFake(t *testing.T) *fakeDevice {
@@ -33,6 +35,11 @@ func newFake(t *testing.T) *fakeDevice {
 	f.set(fccNode[1:], "3000000")
 	f.sys().Chmod(fccNode, 0444)
 	os.WriteFile(f.cfg(), []byte("闭环旁路=true\n闭环旁路温度=41\n"), 0644)
+	// 名单里有原神, 且原神在前台
+	os.WriteFile(f.list(), []byte("#填包名\ncom.miHoYo.Yuanshen\n"), 0644)
+	f.set("dev/cpuset/top-app/cgroup.procs", "100")
+	f.set("proc/100/cmdline", "com.miHoYo.Yuanshen\x00")
+	f.clock = time.Unix(1700000000, 0)
 	return f
 }
 
@@ -46,6 +53,7 @@ func (f *fakeDevice) set(rel, v string) {
 }
 func (f *fakeDevice) sys() sysfs.Sys { return sysfs.Sys{Root: f.root} }
 func (f *fakeDevice) cfg() string    { return filepath.Join(f.dir, "旁路充电配置.prop") }
+func (f *fakeDevice) list() string   { return filepath.Join(f.dir, "旁路充电名单.prop") }
 func (f *fakeDevice) state() string {
 	if f.statePath != "" {
 		return f.statePath
@@ -66,8 +74,10 @@ func (f *fakeDevice) run(hooks map[int]func(), last int) {
 	n := 0
 	r := &Runner{
 		Sys: f.sys(), StatePath: f.state(), FlagPath: f.flag(), LogPath: f.log(), CfgPath: f.cfg(),
-		Minus: -1, Now: time.Now, Notify: f.notify,
-		Sleep: func(time.Duration) {
+		ListPath: f.list(), Dumpsys: func() (string, error) { return f.dumpsys, nil },
+		Minus: -1, Now: func() time.Time { return f.clock }, Notify: f.notify,
+		Sleep: func(d time.Duration) {
+			f.clock = f.clock.Add(d)
 			n++
 			if h := hooks[n]; h != nil {
 				h()
@@ -116,7 +126,7 @@ func TestRecoverStateEvenWhenDisabled(t *testing.T) {
 	SaveState(f.state(), State{FCC0: 100000, Mode: 0444})
 	os.WriteFile(f.flag(), []byte("1"), 0644)
 	f.run(nil, 1)
-	if f.fcc() != 100000 || f.writable() || exists(f.state()) || exists(f.flag()) {
+	if f.fcc() != releaseUA || f.writable() || exists(f.state()) || exists(f.flag()) {
 		t.Fatalf("fcc=%d writable=%v state=%v flag=%v", f.fcc(), f.writable(), exists(f.state()), exists(f.flag()))
 	}
 }
@@ -136,7 +146,7 @@ func TestRunEntersAndExitsOnCool(t *testing.T) {
 	if during.fcc != 2000000 || !during.state || !during.flg {
 		t.Fatalf("while in bypass: %+v", during)
 	}
-	if f.fcc() != 3000000 || f.writable() || exists(f.state()) || exists(f.flag()) {
+	if f.fcc() != releaseUA || f.writable() || exists(f.state()) || exists(f.flag()) {
 		t.Fatalf("after cool: fcc=%d writable=%v state=%v flag=%v", f.fcc(), f.writable(), exists(f.state()), exists(f.flag()))
 	}
 	log, _ := os.ReadFile(f.log())
@@ -148,7 +158,7 @@ func TestRunEntersAndExitsOnCool(t *testing.T) {
 func TestRunRestoresOnStop(t *testing.T) {
 	f := newFake(t)
 	f.run(nil, 4) // 进入后第 4 次 sleep 时 stop
-	if f.fcc() != 3000000 || f.writable() || exists(f.state()) || exists(f.flag()) {
+	if f.fcc() != releaseUA || f.writable() || exists(f.state()) || exists(f.flag()) {
 		t.Fatalf("after stop: fcc=%d writable=%v state=%v flag=%v", f.fcc(), f.writable(), exists(f.state()), exists(f.flag()))
 	}
 	log, _ := os.ReadFile(f.log())
@@ -243,7 +253,7 @@ func TestRunRetriesFailedRestore(t *testing.T) {
 	if !stateAfterFail {
 		t.Fatal("state file must survive a failed restore")
 	}
-	if f.fcc() != 3000000 || f.writable() || exists(f.state()) {
+	if f.fcc() != releaseUA || f.writable() || exists(f.state()) {
 		t.Fatalf("retry should restore: fcc=%d writable=%v state=%v", f.fcc(), f.writable(), exists(f.state()))
 	}
 }
@@ -257,5 +267,72 @@ func TestRecoverKeepsStateWhenWriteFails(t *testing.T) {
 	f.run(nil, 1)
 	if !exists(f.state()) {
 		t.Fatal("state file must be kept when restore fails")
+	}
+}
+
+func (f *fakeDevice) logText() string { b, _ := os.ReadFile(f.log()); return string(b) }
+
+func TestRunNoEnterWhenNotInTopApp(t *testing.T) {
+	f := newFake(t)
+	f.set("dev/cpuset/top-app/cgroup.procs", "")
+	f.run(nil, 6)
+	if f.fcc() != 3000000 || strings.Contains(f.logText(), "enter") {
+		t.Fatalf("must not enter: fcc=%d log=%s", f.fcc(), f.logText())
+	}
+}
+
+func TestRunEnterLogsHit(t *testing.T) {
+	f := newFake(t)
+	f.run(nil, 4)
+	if !strings.Contains(f.logText(), "hit=top:com.miHoYo.Yuanshen") {
+		t.Fatalf("log: %s", f.logText())
+	}
+}
+
+func TestRunEnterViaVirtualDisplay(t *testing.T) {
+	f := newFake(t)
+	f.set("dev/cpuset/top-app/cgroup.procs", "")
+	os.WriteFile(f.list(), []byte("org.eu.zzqhmbb.nznavi\n"), 0644)
+	b, _ := os.ReadFile(filepath.Join("testdata", "dumpsys_display_aa.txt"))
+	f.dumpsys = string(b)
+	f.run(nil, 4)
+	if !strings.Contains(f.logText(), "hit=vd:org.eu.zzqhmbb.nznavi") {
+		t.Fatalf("log: %s", f.logText())
+	}
+}
+
+func TestRunListEmptyLogsOnce(t *testing.T) {
+	f := newFake(t)
+	os.WriteFile(f.list(), []byte("#\n"), 0644)
+	f.run(nil, 6)
+	log := f.logText()
+	if strings.Count(log, "list_empty") != 1 || strings.Contains(log, "enter") {
+		t.Fatalf("log: %s", log)
+	}
+}
+
+func TestRunListEmptiedWhileActive(t *testing.T) {
+	f := newFake(t)
+	f.run(map[int]func(){
+		4: func() {
+			os.WriteFile(f.list(), []byte("#\n"), 0644)
+			f.set("dev/cpuset/top-app/cgroup.procs", "")
+		},
+	}, 30)
+	log := f.logText()
+	if !strings.Contains(log, "left_scene") || f.fcc() != releaseUA || exists(f.state()) {
+		t.Fatalf("fcc=%d state=%v log=%s", f.fcc(), exists(f.state()), log)
+	}
+}
+
+// 崩溃恢复同理: 不写回状态文件里的 FCC0 (那只是当时的投票最小值), 而是放开用户票
+func TestRecoverReleasesUserVote(t *testing.T) {
+	f := newFake(t)
+	SaveState(f.state(), State{FCC0: 3000000, Mode: 0444})
+	f.sys().Chmod(fccNode, 0644)
+	f.set(fccNode[1:], "2000000")
+	Recover(f.sys(), f.state(), func(string) {})
+	if f.fcc() != releaseUA || exists(f.state()) {
+		t.Fatalf("recover must write releaseUA: fcc=%d state=%v", f.fcc(), exists(f.state()))
 	}
 }

@@ -26,6 +26,7 @@ func TestToastText(t *testing.T) {
 		{Action{Exit: true, Reason: "cap_below_floor"}, "本次插电不再进入"},
 		{Action{Reason: "cap_below_floor_on_enter"}, "本次插电不进入"},
 		{Action{Exit: true, Reason: "config"}, "已关闭"},
+		{Action{Exit: true, Reason: "left_scene"}, "已离开名单应用"},
 		{Action{Exit: true, Reason: "stop"}, ""}, // 热重载: 不弹, 否则每次 WebUI 保存都先弹退出
 		{Action{Write: true, Reason: "floor_raised"}, ""},
 		{Action{Write: true, Reason: "external"}, ""},
