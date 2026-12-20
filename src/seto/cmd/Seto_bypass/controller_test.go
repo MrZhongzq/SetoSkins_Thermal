@@ -712,3 +712,22 @@ func TestStopWhileSuspended(t *testing.T) {
 		t.Fatalf("stop while suspended must release: %+v", a)
 	}
 }
+
+// 审阅 Important 1: 断开前刚调低过, 恢复后电荷泵短暂掉线 (接口松动), 不能当成「我们调低导致掉出直充」去抬下限
+func TestResumeDoesNotBlamePreDropStepDown(t *testing.T) {
+	c := enter(t)                                // 写了 2000000
+	c.Step(at(settled(2000000, -500000), 1))     // 放电 -> 抬到 2200000
+	a := c.Step(at(settled(2200000, 500000), 2)) // 充电 -> 调低到 2000000
+	if !a.Write || a.FCC != 2000000 {
+		t.Fatalf("setup: expected a step down: %+v", a)
+	}
+	c.Step(offline(3))
+	c.Step(at(settled(6000000, 0), 8)) // 恢复, 写回 2000000
+	for sec := 9; sec <= 10; sec++ {
+		s := at(settled(2000000, 0), sec)
+		s.CPMA = 50
+		if a := c.Step(s); a.Reason == "floor_raised" || a.Exit {
+			t.Fatalf("a charge-pump dip after resume must not raise the floor: %+v", a)
+		}
+	}
+}

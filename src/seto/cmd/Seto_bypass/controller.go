@@ -204,6 +204,7 @@ func (c *Controller) stepActive(s Sample) Action {
 		after := int(s.Now.Sub(c.suspendAt) / time.Second)
 		c.suspended = false
 		c.cpLow, c.mismatch, c.levelMoved, c.lastCCL = 0, 0, false, s.CCL
+		c.lastDir = dirNone // 断开前的调低不能算到重连后的电荷泵掉线上 (否则误抬下限)
 		return c.write(Action{Reason: fmt.Sprintf("resume after=%ds", after)})
 	}
 
