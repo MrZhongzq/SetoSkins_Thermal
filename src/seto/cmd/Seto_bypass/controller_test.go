@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -197,7 +198,7 @@ func TestStepExternalRewriteLowersCap(t *testing.T) {
 	}
 	x := settled(last, 0)
 	x.CCL = 11
-	x.Online = false
+	x.TempDeci = 399 // 退出 (拔线现在先挂起, 见 TestSuspend*)
 	if a := c.Step(x); !a.Exit || a.FCC != releaseUA {
 		t.Fatalf("exit releases the user vote, not min(fcc0, cap): %+v", a)
 	}
@@ -278,11 +279,9 @@ func TestStepFloorOverCapExitsAndBlocks(t *testing.T) {
 
 func TestStepExitReasons(t *testing.T) {
 	cases := map[string]func(*Sample){
-		"unplugged": func(s *Sample) { s.Online = false },
-		"not_pps":   func(s *Sample) { s.RealType = "HVDCP_3" },
-		"low_soc":   func(s *Sample) { s.SOC = 19 },
-		"scene":     func(s *Sample) { s.SceneBypass = true },
-		"cooled":    func(s *Sample) { s.TempDeci = 399 },
+		"low_soc": func(s *Sample) { s.SOC = 19 },
+		"scene":   func(s *Sample) { s.SceneBypass = true },
+		"cooled":  func(s *Sample) { s.TempDeci = 399 },
 	}
 	for want, brk := range cases {
 		c := enter(t)
@@ -337,10 +336,10 @@ func TestStepCpGoneAtCap(t *testing.T) {
 	}
 }
 
-func TestStepExitRestoresMinFcc0Cap(t *testing.T) {
+func TestStepExitReleasesVote(t *testing.T) {
 	c := enter(t)
 	s := settled(2000000, 0)
-	s.Online = false
+	s.TempDeci = 399
 	if a := c.Step(s); a.FCC != releaseUA {
 		t.Fatalf("exit must release the user vote: %+v", a)
 	}
@@ -365,7 +364,7 @@ func TestStepReadFailureIsNotExternal(t *testing.T) {
 		t.Fatalf("cap must survive read failures, reached %d", last)
 	}
 	x := settled(last, 0)
-	x.Online = false
+	x.TempDeci = 399
 	if a := c.Step(x); !a.Exit || a.FCC != releaseUA {
 		t.Fatalf("exit must release the user vote: %+v", a)
 	}
@@ -563,5 +562,153 @@ func TestExitReleasesUserVote(t *testing.T) {
 	}
 	if c.Exit("stop").Write {
 		t.Fatal("not active any more: Exit must be a no-op")
+	}
+}
+
+// ---- 短暂断开时挂起 (docs/superpowers/specs/2026-12-21-bypass-flap-tolerance-design.md) ----
+
+func at(s Sample, sec int) Sample {
+	s.Now = time.Unix(1000+int64(sec), 0)
+	return s
+}
+
+// offline: 旁路中拔线那一轮 (接口接触不良)
+func offline(sec int) Sample {
+	s := settled(2000000, 0)
+	s.Online, s.CPMA, s.RealType = false, 0, "Unknown"
+	return at(s, sec)
+}
+
+func TestSuspendOnShortUnplugThenResume(t *testing.T) {
+	c := enter(t)
+	a := c.Step(offline(0))
+	if a.Exit || a.Write || !strings.HasPrefix(a.Reason, "suspend reason=unplugged") {
+		t.Fatalf("short unplug must suspend, not exit: %+v", a)
+	}
+	if !c.Active() || !c.Suspended() || c.Interval() != time.Second {
+		t.Fatalf("suspended: active=%v suspended=%v interval=%v", c.Active(), c.Suspended(), c.Interval())
+	}
+	a = c.Step(at(settled(6000000, 0), 5)) // 重连后读数是驱动默认值
+	if !a.Write || a.FCC != 2000000 || a.Reason != "resume after=5s" {
+		t.Fatalf("resume must rewrite the target at once: %+v", a)
+	}
+	if c.Suspended() || c.Interval() != 3*time.Second {
+		t.Fatalf("after resume: suspended=%v interval=%v", c.Suspended(), c.Interval())
+	}
+}
+
+func TestSuspendOnNotPPS(t *testing.T) {
+	c := enter(t)
+	s := settled(2000000, 0)
+	s.RealType, s.CPMA = "DCP", 0
+	if a := c.Step(at(s, 0)); a.Exit || !strings.HasPrefix(a.Reason, "suspend reason=not_pps") {
+		t.Fatalf("DCP blip must suspend: %+v", a)
+	}
+}
+
+func TestSuspendExpiresAfterGrace(t *testing.T) {
+	c := enter(t)
+	c.Step(offline(0))
+	if a := c.Step(offline(14)); a.Exit {
+		t.Fatalf("14s is within grace: %+v", a)
+	}
+	a := c.Step(offline(15))
+	if !a.Exit || a.Reason != "unplugged" || a.FCC != releaseUA || c.Active() {
+		t.Fatalf("15s must exit unplugged: %+v active=%v", a, c.Active())
+	}
+}
+
+func TestSuspendExpiresWhenPPSNeverReturns(t *testing.T) {
+	c := enter(t)
+	s := settled(2000000, 0)
+	s.RealType, s.CPMA = "DCP", 0
+	c.Step(at(s, 0))
+	s.RealType = "HVDCP_3"
+	a := c.Step(at(s, 15))
+	if !a.Exit || a.Reason != "not_pps" || a.FCC != releaseUA {
+		t.Fatalf("must exit not_pps after grace: %+v", a)
+	}
+	if a := c.Step(at(s, 16)); a.Write {
+		t.Fatalf("no writes after leaving: %+v", a)
+	}
+}
+
+func TestSuspendWaitsForChargePump(t *testing.T) {
+	c := enter(t)
+	c.Step(offline(0))
+	back := settled(6000000, 0)
+	back.CPMA = 0
+	if a := c.Step(at(back, 5)); a.Write || !c.Suspended() {
+		t.Fatalf("PPS without charge pump: keep waiting: %+v", a)
+	}
+	back.CPMA = 1500
+	if a := c.Step(at(back, 6)); !a.Write || a.Reason != "resume after=6s" {
+		t.Fatalf("resume once the charge pump is up: %+v", a)
+	}
+}
+
+func TestSuspendStillExitsWhenCooled(t *testing.T) {
+	c := enter(t)
+	c.Step(offline(0))
+	cold := offline(3)
+	cold.TempDeci = 399
+	if a := c.Step(cold); !a.Exit || a.Reason != "cooled" {
+		t.Fatalf("cooled while suspended must exit: %+v", a)
+	}
+}
+
+func TestSuspendFreezesAppMiss(t *testing.T) {
+	c := enter(t)
+	c.Step(offline(0))
+	for sec := 1; sec <= 12; sec++ {
+		s := offline(sec)
+		s.AppHit = ""
+		if a := c.Step(s); a.Exit {
+			t.Fatalf("1s suspend rounds must not count toward left_scene: %ds %+v", sec, a)
+		}
+	}
+	if a := c.Step(at(settled(6000000, 0), 13)); a.Exit || !a.Write {
+		t.Fatalf("resume: %+v", a)
+	}
+}
+
+func TestSuspendRestartsGraceEachDrop(t *testing.T) {
+	c := enter(t)
+	c.Step(offline(0))
+	c.Step(at(settled(6000000, 0), 10))
+	c.Step(offline(12))
+	if a := c.Step(offline(24)); a.Exit {
+		t.Fatalf("grace must restart at each drop: %+v", a)
+	}
+	if a := c.Step(offline(27)); !a.Exit || a.Reason != "unplugged" {
+		t.Fatalf("15s after the second drop: %+v", a)
+	}
+}
+
+func TestResumeIgnoresDriverDefaultReadback(t *testing.T) {
+	c := enter(t)
+	c.Step(offline(0))
+	c.Step(at(settled(6000000, 0), 5))
+	for sec := 6; sec <= 8; sec++ {
+		if a := c.Step(at(settled(2000000, 0), sec)); a.Reason == "external" {
+			t.Fatalf("driver default readback must not count as external: %+v", a)
+		}
+	}
+	cur := int64(2000000) // 读回等于上一次写入, 持续放电 -> 目标一路抬高, 最高应停在 cap
+	for i := 0; i < 15; i++ {
+		if a := c.Step(at(settled(cur, -500000), 9+i)); a.Write {
+			cur = a.FCC
+		}
+	}
+	if cur != 3000000 {
+		t.Fatalf("cap must stay 3000000 after resume, reached %d", cur)
+	}
+}
+
+func TestStopWhileSuspended(t *testing.T) {
+	c := enter(t)
+	c.Step(offline(0))
+	if a := c.Exit("stop"); !a.Exit || !a.Write || a.FCC != releaseUA {
+		t.Fatalf("stop while suspended must release: %+v", a)
 	}
 }

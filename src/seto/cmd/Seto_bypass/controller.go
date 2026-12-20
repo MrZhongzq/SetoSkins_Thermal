@@ -1,6 +1,9 @@
 package main
 
-import "time"
+import (
+	"fmt"
+	"time"
+)
 
 // 控制参数, 依据 2026-12-04 真机实测 (见 docs/superpowers/specs/2026-12-04-seto-bypass-design.md)
 const (
@@ -26,6 +29,11 @@ const (
 
 	activeInterval = 3 * time.Second
 	idleInterval   = 10 * time.Second
+
+	// 充电口接触不良时快充会断开约 5 秒再重连 (2026-12-14 实测)。旁路中断开先挂起:
+	// suspendGrace 内恢复成电荷泵直充就立刻写回目标, 超时才退出; 挂起期间每 suspendInterval 查一次
+	suspendGrace    = 15 * time.Second
+	suspendInterval = time.Second
 )
 
 // Sample 是一轮采样。BattUA 已按 minus 换算: 正为给电池充电, 负为电池放电。
@@ -42,6 +50,7 @@ type Sample struct {
 	// AppHit: 名单应用命中来源 "top:<包>" / "vd:<包>", "" 为没有命中 (见 apphit.go)。
 	// 只在 NeedsApp 为 true 时由 I/O 层检测, 否则为 ""。
 	AppHit string
+	Now    time.Time // 采样时间, 挂起计时用 (控制器不做 I/O, 由 Runner 填)
 }
 
 // Action 是控制器要求 I/O 层做的事。
@@ -88,14 +97,22 @@ type Controller struct {
 	cpLow       int
 	appMiss     int    // 旁路中名单应用连续没命中的轮数
 	lastHit     string // 旁路中最近一次命中来源
+
+	suspended     bool      // 旁路中短暂断开, 等重连
+	suspendAt     time.Time // 本次断开开始的时间
+	suspendReason string    // unplugged / not_pps, 超时退出时用
 }
 
 func NewController(cfg Config) *Controller { return &Controller{cfg: cfg} }
 
 func (c *Controller) SetConfig(cfg Config) { c.cfg = cfg }
 func (c *Controller) Active() bool         { return c.active }
+func (c *Controller) Suspended() bool      { return c.suspended }
 
 func (c *Controller) Interval() time.Duration {
+	if c.suspended {
+		return suspendInterval
+	}
 	if c.active {
 		return activeInterval
 	}
@@ -154,18 +171,10 @@ func (c *Controller) stepIdle(s Sample) Action {
 }
 
 func (c *Controller) stepActive(s Sample) Action {
-	wasJust := c.justWrote
-	c.justWrote = false
-	c.round++
-
-	// 退出条件, 按顺序
+	// 退出条件, 按顺序; 断开 (拔线 / 不是 PPS) 不直接退出, 见下面的挂起
 	switch {
 	case !c.usable():
 		return c.exit("config", false)
-	case !s.Online:
-		return c.exit("unplugged", false)
-	case s.RealType != "PD_PPS":
-		return c.exit("not_pps", false)
 	case s.SOC < c.cfg.MinSOC:
 		return c.exit("low_soc", false)
 	case s.SceneBypass:
@@ -173,6 +182,34 @@ func (c *Controller) stepActive(s Sample) Action {
 	case s.TempDeci < c.cfg.EnterDeci-10:
 		return c.exit("cooled", false)
 	}
+
+	// 挂起: 断开时不写、不弹 Toast, 也不做 cap / 外部改写判断 (断开时读数是驱动默认值);
+	// 重连且电荷泵起来后立刻写回目标, 超过 suspendGrace 才按断开原因退出
+	down := !s.Online || s.RealType != "PD_PPS"
+	if down || (c.suspended && s.CPMA <= cpOnMA) {
+		if !c.suspended {
+			c.suspended, c.suspendAt = true, s.Now
+			c.suspendReason = "not_pps"
+			if !s.Online {
+				c.suspendReason = "unplugged"
+			}
+			return Action{Reason: "suspend reason=" + c.suspendReason}
+		}
+		if s.Now.Sub(c.suspendAt) >= suspendGrace {
+			return c.exit(c.suspendReason, false)
+		}
+		return Action{}
+	}
+	if c.suspended {
+		after := int(s.Now.Sub(c.suspendAt) / time.Second)
+		c.suspended = false
+		c.cpLow, c.mismatch, c.levelMoved, c.lastCCL = 0, 0, false, s.CCL
+		return c.write(Action{Reason: fmt.Sprintf("resume after=%ds", after)})
+	}
+
+	wasJust := c.justWrote
+	c.justWrote = false
+	c.round++
 
 	// 离开场景: 名单应用连续 leaveGraceRounds 轮没命中才退出 (切出去回条消息不算)
 	if s.AppHit != "" {
@@ -267,7 +304,7 @@ func (c *Controller) Exit(reason string) Action {
 
 // AbortEnter: I/O 层没能完成进入 (状态文件写不进去), 当作没进入, 本次插电不再尝试。
 func (c *Controller) AbortEnter() {
-	c.active = false
+	c.active, c.suspended = false, false
 	c.eligibleRun = 0
 	c.blocked = true
 }
@@ -282,7 +319,7 @@ func (c *Controller) write(a Action) Action {
 
 // exit 放开用户票 (写 releaseUA), 不写回进入前的读数, 见 releaseUA 的说明
 func (c *Controller) exit(reason string, block bool) Action {
-	c.active = false
+	c.active, c.suspended = false, false
 	c.eligibleRun = 0
 	if block {
 		c.blocked = true
