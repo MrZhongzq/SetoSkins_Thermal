@@ -89,6 +89,7 @@ func (r *Runner) Run(stop <-chan struct{}) error {
 			}
 		}
 		s := toSample(r.Sys.ReadCharger(), r.Minus)
+		s.Now = r.Now() // 挂起计时用; 缺了它挂起永不超时
 		if ctrl.NeedsApp(s) {
 			s.AppHit = det.Hit(apps, ctrl.Active())
 		}
