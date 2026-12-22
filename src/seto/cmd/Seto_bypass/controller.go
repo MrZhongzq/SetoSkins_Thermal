@@ -197,7 +197,8 @@ func (c *Controller) stepActive(s Sample) Action {
 	// 挂起: 断开时不写、不弹 Toast, 也不做 cap / 外部改写判断 (断开时读数是驱动默认值);
 	// 重连且电荷泵起来后立刻写回目标, 超过 suspendGrace 才按断开原因退出
 	down := !s.Online || s.RealType != "PD_PPS"
-	if down || (c.suspended && s.CPMA <= cpOnMA) {
+	// 高温保持中重连: 固件可能仍在回退 (电荷泵没起来), 不在挂起里干等, 写回限流后回到保持
+	if down || (c.suspended && s.CPMA <= cpOnMA && !c.hotHold) {
 		if !c.suspended {
 			c.suspended, c.suspendAt = true, s.Now
 			c.suspendReason = "not_pps"
@@ -216,7 +217,9 @@ func (c *Controller) stepActive(s Sample) Action {
 		c.suspended = false
 		c.cpLow, c.mismatch, c.levelMoved, c.lastCCL = 0, 0, false, s.CCL
 		c.lastDir = dirNone // 断开前的调低不能算到重连后的电荷泵掉线上 (否则误抬下限)
-		c.hotHold = false   // 重连后电荷泵已经起来, 高温回退也结束了
+		if s.CPMA > cpOnMA {
+			c.hotHold = false // 电荷泵已经起来, 高温回退也结束了
+		}
 		return c.write(Action{Reason: fmt.Sprintf("resume after=%ds", after)})
 	}
 
@@ -244,6 +247,13 @@ func (c *Controller) stepActive(s Sample) Action {
 			c.hotHold = false
 			c.cpLow, c.mismatch, c.levelMoved, c.lastCCL, c.lastDir = 0, 0, false, s.CCL, dirNone
 			return c.write(Action{Reason: fmt.Sprintf("hot_resume after=%ds", after)})
+		}
+		// 降到 48C 以下固件可能已恢复快充, 电荷泵仍没回来且电池在放电: 目标可能太低, 继续往上调
+		// (48C 以上固件切断电荷泵, 写了也没用)
+		if s.TempDeci < ffcHotDeci && s.BattUA < -deadbandUA && c.target < c.cap {
+			c.target = clamp(c.target+stepUA, c.floor, c.cap)
+			c.lastDir = dirUp
+			return c.write(Action{})
 		}
 		if s.TempDeci >= hotReleaseDeci {
 			c.hotCoolSince = time.Time{}

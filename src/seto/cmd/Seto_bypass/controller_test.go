@@ -843,3 +843,34 @@ func TestHotHoldStillLeavesScene(t *testing.T) {
 		t.Fatalf("leaving the game still exits while holding: %+v", a)
 	}
 }
+
+// 审阅 Important 1: 降到 48C 以下、固件可能已恢复快充, 但电荷泵没回来且电池在放电 ->
+// 我们的目标可能太低, 保持中也要往上调; 48C 以上固件切断电荷泵, 不写
+func TestHotHoldRaisesTargetBelow48WhenDischarging(t *testing.T) {
+	c := stepDown(t) // 目标 2000000
+	c.Step(hotLost(10, 480))
+	s := hotLost(20, 485)
+	s.BattUA = -1200000
+	if a := c.Step(s); a.Write {
+		t.Fatalf("at >=48C the firmware cut the CP: no writes: %+v", a)
+	}
+	s = hotLost(23, 475)
+	s.BattUA = -1200000
+	if a := c.Step(s); !a.Write || a.FCC != 2200000 || !c.hotHold {
+		t.Fatalf("below 48C with CP absent and discharging: raise target, keep holding: %+v hold=%v", a, c.hotHold)
+	}
+}
+
+// 审阅 Important 2: 保持中接口抖动, 重连后固件仍在回退 (电荷泵没起来) -> 写回限流, 回到保持, 不在 15 秒后退出
+func TestFlapDuringHotHoldKeepsHolding(t *testing.T) {
+	c := stepDown(t)
+	c.Step(hotLost(10, 480))
+	c.Step(offline(12))
+	back := hotLost(14, 476)
+	if a := c.Step(back); !a.Write || a.FCC != 2000000 || c.Suspended() || !c.hotHold {
+		t.Fatalf("reconnect while holding: rewrite our vote, back to the hold: %+v susp=%v hold=%v", a, c.Suspended(), c.hotHold)
+	}
+	if a := c.Step(hotLost(30, 476)); a.Exit {
+		t.Fatalf("must not time out as unplugged: %+v", a)
+	}
+}
