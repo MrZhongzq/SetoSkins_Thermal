@@ -34,6 +34,13 @@ const (
 	// suspendGrace 内恢复成电荷泵直充就立刻写回目标, 超时才退出; 挂起期间每 suspendInterval 查一次
 	suspendGrace    = 15 * time.Second
 	suspendInterval = time.Second
+
+	// 电池到 48.0C 时充电固件关掉快充 (ffc 1->0, 电荷泵停, 改走约 4W 的 9V 降压; 2026-12-22 实测)。
+	// 这时电荷泵掉线不是我们调低造成的: 保持旁路等待, 不抬下限、不锁本次插电;
+	// 降到 hotReleaseDeci 以下满 hotGiveUp 仍没恢复才按 cp_gone 退出 (不锁)
+	ffcHotDeci     = 480
+	hotReleaseDeci = 470
+	hotGiveUp      = 30 * time.Second
 )
 
 // Sample 是一轮采样。BattUA 已按 minus 换算: 正为给电池充电, 负为电池放电。
@@ -101,6 +108,10 @@ type Controller struct {
 	suspended     bool      // 旁路中短暂断开, 等重连
 	suspendAt     time.Time // 本次断开开始的时间
 	suspendReason string    // unplugged / not_pps, 超时退出时用
+
+	hotHold      bool      // 电池过热、固件关掉快充, 电荷泵掉线: 保持等待恢复
+	hotAt        time.Time // 保持开始的时间
+	hotCoolSince time.Time // 保持中电池降到 hotReleaseDeci 以下的起始时间, 零值为没降下来
 }
 
 func NewController(cfg Config) *Controller { return &Controller{cfg: cfg} }
@@ -205,6 +216,7 @@ func (c *Controller) stepActive(s Sample) Action {
 		c.suspended = false
 		c.cpLow, c.mismatch, c.levelMoved, c.lastCCL = 0, 0, false, s.CCL
 		c.lastDir = dirNone // 断开前的调低不能算到重连后的电荷泵掉线上 (否则误抬下限)
+		c.hotHold = false   // 重连后电荷泵已经起来, 高温回退也结束了
 		return c.write(Action{Reason: fmt.Sprintf("resume after=%ds", after)})
 	}
 
@@ -219,6 +231,28 @@ func (c *Controller) stepActive(s Sample) Action {
 		a := c.exit("left_scene", false)
 		a.Hit = c.lastHit
 		return a
+	}
+
+	// 高温回退保持: 放在电荷泵计数 / 自适应下限之前, 免得把固件的掉线算到我们头上
+	if !c.hotHold && s.CPMA <= cpOffMA && s.TempDeci >= ffcHotDeci {
+		c.hotHold, c.hotAt, c.hotCoolSince = true, s.Now, time.Time{}
+		return Action{Reason: "hot_hold"}
+	}
+	if c.hotHold {
+		if s.CPMA > cpOnMA {
+			after := int(s.Now.Sub(c.hotAt) / time.Second)
+			c.hotHold = false
+			c.cpLow, c.mismatch, c.levelMoved, c.lastCCL, c.lastDir = 0, 0, false, s.CCL, dirNone
+			return c.write(Action{Reason: fmt.Sprintf("hot_resume after=%ds", after)})
+		}
+		if s.TempDeci >= hotReleaseDeci {
+			c.hotCoolSince = time.Time{}
+		} else if c.hotCoolSince.IsZero() {
+			c.hotCoolSince = s.Now
+		} else if s.Now.Sub(c.hotCoolSince) >= hotGiveUp {
+			return c.exit("cp_gone", false)
+		}
+		return Action{}
 	}
 
 	if s.CPMA <= cpOffMA {
@@ -305,7 +339,7 @@ func (c *Controller) Exit(reason string) Action {
 
 // AbortEnter: I/O 层没能完成进入 (状态文件写不进去), 当作没进入, 本次插电不再尝试。
 func (c *Controller) AbortEnter() {
-	c.active, c.suspended = false, false
+	c.active, c.suspended, c.hotHold = false, false, false
 	c.eligibleRun = 0
 	c.blocked = true
 }
@@ -320,7 +354,7 @@ func (c *Controller) write(a Action) Action {
 
 // exit 放开用户票 (写 releaseUA), 不写回进入前的读数, 见 releaseUA 的说明
 func (c *Controller) exit(reason string, block bool) Action {
-	c.active, c.suspended = false, false
+	c.active, c.suspended, c.hotHold = false, false, false
 	c.eligibleRun = 0
 	if block {
 		c.blocked = true

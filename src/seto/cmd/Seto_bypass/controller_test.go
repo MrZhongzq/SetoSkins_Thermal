@@ -731,3 +731,115 @@ func TestResumeDoesNotBlamePreDropStepDown(t *testing.T) {
 		}
 	}
 }
+
+// ---- 高温回退保持 (docs/superpowers/specs/2026-12-22-bypass-hot-fallback-design.md) ----
+
+// hotLost: 电池过热、固件关掉快充那一轮 (电荷泵掉线)
+func hotLost(sec, temp int) Sample {
+	s := at(settled(2000000, 0), sec)
+	s.CPMA, s.TempDeci = 50, temp
+	return s
+}
+
+// stepDown: 进入后先抬一次再调低一次, 让「刚调低过」成立 (自适应下限的前提)
+func stepDown(t *testing.T) *Controller {
+	t.Helper()
+	c := enter(t)
+	c.Step(at(settled(2000000, -500000), 1))
+	if a := c.Step(at(settled(2200000, 500000), 2)); !a.Write || a.FCC != 2000000 {
+		t.Fatalf("setup step down: %+v", a)
+	}
+	return c
+}
+
+func TestHotHoldOnCPLossAt48(t *testing.T) {
+	c := stepDown(t)
+	if a := c.Step(hotLost(10, 480)); a.Reason != "hot_hold" || a.Write || a.Exit {
+		t.Fatalf("CP loss at 48.0C must hold: %+v", a)
+	}
+	for _, sec := range []int{13, 16} {
+		if a := c.Step(hotLost(sec, 482)); a.Reason == "floor_raised" || a.Exit {
+			t.Fatalf("hot fallback must not raise the floor or exit: %+v", a)
+		}
+	}
+}
+
+func TestHotHoldResumesWhenCPReturns(t *testing.T) {
+	c := stepDown(t)
+	c.Step(hotLost(10, 480))
+	back := at(settled(2000000, 0), 40)
+	back.TempDeci = 476
+	if a := c.Step(back); !a.Write || a.FCC != 2000000 || a.Reason != "hot_resume after=30s" {
+		t.Fatalf("resume once CP is back: %+v", a)
+	}
+}
+
+func TestHotHoldGivesUpUnblocked(t *testing.T) {
+	c := stepDown(t)
+	c.Step(hotLost(10, 480))
+	for _, sec := range []int{20, 49} {
+		if a := c.Step(hotLost(sec, 469)); a.Exit {
+			t.Fatalf("%ds: still within the give-up window: %+v", sec, a)
+		}
+	}
+	a := c.Step(hotLost(50, 469))
+	if !a.Exit || a.Reason != "cp_gone" || a.FCC != releaseUA {
+		t.Fatalf("give up as cp_gone after 30s cool without CP: %+v", a)
+	}
+	var e Action
+	for i := 0; i < 3; i++ {
+		e = c.Step(hot())
+	}
+	if !e.Enter {
+		t.Fatalf("giving up must not block re-entry: %+v", e)
+	}
+}
+
+func TestHotHoldCoolTimerResets(t *testing.T) {
+	c := stepDown(t)
+	c.Step(hotLost(10, 480))
+	for _, s := range []Sample{hotLost(20, 469), hotLost(40, 475), hotLost(45, 469), hotLost(74, 469)} {
+		if a := c.Step(s); a.Exit {
+			t.Fatalf("cool timer must restart after re-heating: %+v", a)
+		}
+	}
+	if a := c.Step(hotLost(75, 469)); !a.Exit {
+		t.Fatalf("30s after the second cool-down: %+v", a)
+	}
+}
+
+func TestHotHoldBeatsFloorRaiseAcrossThreshold(t *testing.T) {
+	c := stepDown(t)
+	if a := c.Step(hotLost(10, 479)); a.Reason == "floor_raised" {
+		t.Fatalf("one low sample must not raise the floor: %+v", a)
+	}
+	if a := c.Step(hotLost(13, 480)); a.Reason != "hot_hold" {
+		t.Fatalf("at 48.0C the CP loss is the firmware's, must hold: %+v", a)
+	}
+}
+
+func TestSuspendResumeClearsHotHold(t *testing.T) {
+	c := stepDown(t)
+	c.Step(hotLost(10, 480))
+	c.Step(offline(20))
+	if a := c.Step(at(settled(6000000, 0), 25)); !a.Write {
+		t.Fatalf("resume from suspend: %+v", a)
+	}
+	if a := c.Step(hotLost(28, 460)); a.Reason == "hot_hold" || c.hotHold {
+		t.Fatalf("suspend resume must clear the hot hold: %+v hold=%v", a, c.hotHold)
+	}
+}
+
+func TestHotHoldStillLeavesScene(t *testing.T) {
+	c := stepDown(t)
+	c.Step(hotLost(10, 480))
+	var a Action
+	for i := 0; i < leaveGraceRounds; i++ {
+		s := hotLost(13+3*i, 482)
+		s.AppHit = ""
+		a = c.Step(s)
+	}
+	if !a.Exit || a.Reason != "left_scene" {
+		t.Fatalf("leaving the game still exits while holding: %+v", a)
+	}
+}
