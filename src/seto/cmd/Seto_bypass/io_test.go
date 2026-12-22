@@ -336,3 +336,49 @@ func TestRecoverReleasesUserVote(t *testing.T) {
 		t.Fatalf("recover must write releaseUA: fcc=%d state=%v", f.fcc(), exists(f.state()))
 	}
 }
+
+// 接口接触不良: 旁路中拔线约 2 秒再插回, 应挂起并恢复, 不退出、不弹 Toast
+func TestRunSuspendsOnBriefUnplug(t *testing.T) {
+	f := newFake(t)
+	var got []string
+	f.notify = func(s string) { got = append(got, s) }
+	f.run(map[int]func(){
+		4: func() {
+			f.set("sys/class/power_supply/usb/online", "0")
+			f.set("sys/class/qcom-battery/real_type", "Unknown")
+			f.set("sys/class/qcom-battery/bq2597x_bus_current", "0")
+			f.set("sys/class/qcom-battery/bq2597x_slave_bus_current", "0")
+		},
+		6: func() {
+			f.set("sys/class/power_supply/usb/online", "1")
+			f.set("sys/class/qcom-battery/real_type", "PD_PPS")
+			f.set("sys/class/qcom-battery/bq2597x_bus_current", "800")
+			f.set("sys/class/qcom-battery/bq2597x_slave_bus_current", "700")
+		},
+	}, 12)
+	log := f.logText()
+	if !strings.Contains(log, "suspend reason=unplugged") || !strings.Contains(log, "resume after=2s") {
+		t.Fatalf("want suspend/resume pair:\n%s", log)
+	}
+	if strings.Contains(log, "Z unplugged fcc=") {
+		t.Fatalf("brief unplug must not exit:\n%s", log)
+	}
+	if len(got) != 1 || !strings.Contains(got[0], "已进入") {
+		t.Fatalf("only the enter toast expected: %q", got)
+	}
+}
+
+// 真拔线: 挂起超过 15 秒必须按 unplugged 退出并放开 FCC (采样时间缺失会让挂起永不超时)
+func TestRunUnplugTimesOut(t *testing.T) {
+	f := newFake(t)
+	f.run(map[int]func(){
+		4: func() {
+			f.set("sys/class/power_supply/usb/online", "0")
+			f.set("sys/class/qcom-battery/real_type", "Unknown")
+		},
+	}, 24)
+	log := f.logText()
+	if !strings.Contains(log, "Z unplugged fcc=") || f.fcc() != releaseUA || exists(f.flag()) {
+		t.Fatalf("long unplug must exit: fcc=%d flag=%v\n%s", f.fcc(), exists(f.flag()), log)
+	}
+}
